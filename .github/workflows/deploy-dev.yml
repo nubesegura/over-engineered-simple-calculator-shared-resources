@@ -1,6 +1,6 @@
 name: Deploy DEV
 
-# Gitflow: a push to develop that changes the infrastructure deploys dev. A weight is a GitHub
+# Gitflow: a push to develop that changes the infrastructure deploys dev (only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys). A weight is a GitHub
 # environment variable, not a file: after changing API_WEIGHT_<NAME> run this workflow by hand.
 on:
   push:
@@ -23,6 +23,8 @@ jobs:
 
   deploy:
     needs: ci
+    # A push deploys only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys.
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ON_PUSH == 'true'
     uses: ./.github/workflows/deploy.yml
     with:
       environment: dev

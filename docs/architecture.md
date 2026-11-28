@@ -4,7 +4,11 @@ The API edge of the calculator: the public host name `api.<web domain>`, its cer
 decide which backend answers, and the certificate expiry alarms. One Terragrunt unit (`api-hostname`) per
 environment (`dev`, `prod`), each in its own AWS account, region `us-east-2`.
 
-Diagram: `docs/architecture.drawio`.
+Diagrams:
+- AWS components: [architecture.drawio](architecture.drawio), [architecture.png](architecture.png)
+- Layers: [layers.drawio](layers.drawio), [layers.png](layers.png) (builder: `scripts/diagrams/layers.py`)
+- GitHub Actions pipelines (open in a browser; works offline): [workflows-flow-animation.html](workflows-flow-animation.html)
+- Scenario animation (open in a browser; works offline): [architecture-scenarios.html](architecture-scenarios.html)
 
 ## Components
 

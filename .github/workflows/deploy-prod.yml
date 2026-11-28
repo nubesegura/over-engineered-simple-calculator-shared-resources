@@ -1,6 +1,6 @@
 name: Deploy PROD
 
-# Gitflow: a push to main that changes the infrastructure deploys prod. The "prod" GitHub environment
+# Gitflow: a push to main that changes the infrastructure deploys prod (only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys). The "prod" GitHub environment
 # should have required reviewers, so the apply waits for a manual approval. A weight is a GitHub
 # environment variable: after changing API_WEIGHT_<NAME> run this workflow by hand.
 on:
@@ -24,6 +24,8 @@ jobs:
 
   deploy:
     needs: ci
+    # A push deploys only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys.
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ON_PUSH == 'true'
     uses: ./.github/workflows/deploy.yml
     with:
       environment: prod

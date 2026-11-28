@@ -1,0 +1,188 @@
+# ruff: noqa: E501 - page text: each sentence stays on one line so a change shows as one line in a diff
+"""Workflow files and stages of the pipeline page: one stage is one job of .github/workflows (or a part of a long job).
+
+Each task names the YAML steps it covers; build.py checks them against the real workflow files.
+"""
+
+from typing import Any
+
+
+def task(t: str, do: str, steps: str | list[str], i: str | None = None, always: bool = False) -> dict[str, Any]:
+    d: dict[str, Any] = {"t": t, "do": do, "steps": steps if isinstance(steps, list) else [steps]}
+    if i:
+        d["if"] = i
+    if always:
+        d["always"] = True
+    return d
+
+
+def stage(file: str, job: str, name: str, meta: str, summary: str, tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    return dict(file=file, job=job, name=name, meta=meta, summary=summary, tasks=tasks)
+
+
+SETUP = "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS."
+LOCK = "IAC_TOOL is terraform or unset"
+CRED = "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION)."
+ACCT = "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops."
+DEPLOY_META = "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)"
+DEV_META = "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)"
+
+stages = {
+    "ci_iac": stage(
+        "ci.yml",
+        "iac",
+        "IaC format and standards",
+        "ubuntu-latest, no AWS access",
+        "Checks the format of the Terraform module and the Terragrunt files, the mandatory tags and the S3 state backend. It reads files only.",
+        [
+            task("Check out, set up tools", "Gets the code and installs the pinned Terraform and Terragrunt. " + SETUP, ["Checkout Repository", "Setup IaC Tooling"]),
+            task("Check Terraform format", "terraform fmt -check -recursive on aws/terraform/modules; any unformatted file fails the job.", "Terraform Format"),
+            task("Check Terragrunt format", "terragrunt hcl fmt --check in aws/terraform/environments.", "Terragrunt HCL Format"),
+            task("Check mandatory tags", "root.hcl must list team-owner, project-name, app-name, repo-name and env-type, and repo-name must equal the repository name.", "Validate mandatory tags in root.hcl"),
+            task("Check S3 remote state", "root.hcl must declare backend = \"s3\" (not commented out).", "Validate S3 remote state"),
+        ],
+    ),
+    "ci_validate": stage(
+        "ci.yml",
+        "terraform-validate",
+        "Terraform validate",
+        "ubuntu-latest, no credentials",
+        "Initialises the api-hostname module without a backend and validates it. No AWS call.",
+        [
+            task("Check out, set up tools", "Gets the code and installs the pinned Terraform and Terragrunt. " + SETUP, ["Checkout Repository", "Setup IaC Tooling"]),
+            task("Validate the module", "terraform init -backend=false and terraform validate in aws/terraform/modules/api-hostname.", "Validate Modules"),
+        ],
+    ),
+    "ci_tests": stage(
+        "ci.yml",
+        "plan-guard-tests",
+        "Python unit tests",
+        "ubuntu-latest, Python 3.14, PyYAML 6.0.3, no AWS access",
+        "Runs every unittest file in aws/scripts/tests: the plan guard rules, the local change set helper (skipped: that helper is git-ignored) and the check that the two diagram pages are up to date. PyYAML is installed first; if it were missing, the diagram test fails instead of skipping because CI=true.",
+        [
+            task("Check out code", "Gets the code.", "Checkout Repository"),
+            task("Set up Python 3.14", "actions/setup-python with Python 3.14.", "Setup Python"),
+            task("Install PyYAML", "pip install PyYAML==6.0.3, the only dependency of the diagram page builders.", "Install test dependencies"),
+            task("Run unittest discover", "python -m unittest discover -s aws/scripts/tests -v; any failing test fails the job, including a diagram page older than its sources.", "Test aws/scripts (plan guard and diagram pages)"),
+        ],
+    ),
+    "d_guard": stage(
+        "deploy.yml",
+        "deploy",
+        "Guards and login",
+        DEPLOY_META,
+        "Part 1 of the single deploy job. The calling job starts it only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The branch, the owning IaC tool and the configuration are checked before any AWS call, then the job logs in and checks the account.",
+        [
+            task("Check out code", "Gets the code of the branch that started the run.", "Checkout Repository"),
+            task("Check branch matches env", "dev may only run from refs/heads/develop and prod only from refs/heads/main; any other branch stops the job.", "Validate branch for the environment"),
+            task("Check IaC tool lock", "Reads the GitHub environment variable IAC_TOOL: only terraform (or unset) continues. cloudformation stops the job and points to the local CloudFormation script.", "Check the IaC tool of the environment"),
+            task("Check configuration", "AWS_REGION, ROUTE53_ZONE_ID, the secrets ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL and at least one API_WEIGHT_* must be set; AWS_REGION must equal aws_region in env.hcl.", "Validate environment configuration"),
+            task("Log in to AWS (OIDC)", CRED, "Configure AWS Credentials"),
+            task("Verify target account", ACCT, "Verify target AWS account"),
+        ],
+    ),
+    "d_apply": stage(
+        "deploy.yml",
+        "deploy",
+        "Plan, guard, apply",
+        DEPLOY_META,
+        "Part 2 of the deploy job: Terragrunt plans the api-hostname unit once, the plan guard reads that saved plan, and the same file is applied.",
+        [
+            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling"),
+            task("Plan the unit", "terragrunt plan -out=tfplan in <env>/us-east-2/edge/api-hostname. The module reads the backend registry in SSM and fails when every published backend has weight 0.", "Terragrunt Plan"),
+            task("Refuse deletes, replacements", "aws/scripts/plan_guard.py check on the plan JSON: any delete or replacement fails, except the pure delete of a weighted record of a backend no longer published, of the ws record, or of a retired 90/60/15 day alarm. Retired items go to the job summary.", "Refuse destroys and replacements"),
+            task("Apply the saved plan", "terragrunt apply tfplan: exactly what the guard checked.", "Terragrunt Apply"),
+            task("Write the summary", "Host name and the weight of every published backend (terragrunt output) in the job summary.", "Summary of the API edge"),
+        ],
+    ),
+    "x_guard": stage(
+        "destroy-dev.yml",
+        "destroy",
+        "Guards and login",
+        DEV_META + ", 120 min",
+        "Part 1 of the destroy job: request, IaC tool lock and configuration are checked before AWS, then the job logs in to the dev account.",
+        [
+            task("Check out code", "Gets the code of the branch that started the run.", "Checkout Repository"),
+            task("Validate the request", "Only refs/heads/develop may run it; mode destroy also needs the repository name typed in confirm.", "Validate the request"),
+            task("Check IaC tool lock", "Only IAC_TOOL terraform (or unset) continues; cloudformation stops and points to the local destroy script.", "Check the IaC tool of the environment"),
+            task("Check configuration", "AWS_REGION, ROLE_ARN and AWS_ACCOUNT_ID must be set, and AWS_REGION must equal aws_region in dev/env.hcl.", "Validate environment configuration"),
+            task("Log in to AWS (OIDC)", CRED, "Configure AWS Credentials"),
+            task("Verify target account", "The caller account must equal AWS_ACCOUNT_ID; the account number is masked in the log.", "Verify target AWS account"),
+        ],
+    ),
+    "x_run": stage(
+        "destroy-dev.yml",
+        "destroy",
+        "Plan and destroy",
+        DEV_META + ", 120 min",
+        "Part 2: refuses to destroy while a backend still publishes its target, plans the destruction, and destroys only in mode destroy, then checks that nothing is left.",
+        [
+            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling"),
+            task("Check no backend published", "Lists /oecalc/dev/api-backends in SSM. A published backend is a warning in mode plan and stops mode destroy.", "Check that no backend is still published"),
+            task("Plan the destruction", "terragrunt run --all -- plan -destroy (lock timeout 300 s); the output is kept for the summary.", "Plan the destruction"),
+            task("Write the summary", "Plan lines per unit and up to 150 resources that would be destroyed, in the job summary.", "Summary of what would be destroyed"),
+            task("Destroy", "terragrunt run --all -- destroy -auto-approve.", "Destroy", "mode is destroy"),
+            task("Verify nothing left", "aws/scripts/post_destroy_check.py (read only, 4 retries 60 s apart): resources tagged repo-name and env-type=dev, plus untagged kinds by naming convention. Anything left fails the job.", "Verify nothing is left behind", "mode is destroy"),
+        ],
+    ),
+    "f_guard": stage(
+        "drift-check.yml",
+        "drift",
+        "Guards and login",
+        DEV_META,
+        "Part 1 of the drift job: always checks out develop, then the same lock, configuration, login and account checks as the deployment.",
+        [
+            task("Check out develop", "Gets the develop branch, whatever branch started the run (scheduled runs use the default branch copy of this file).", "Checkout Repository"),
+            task("Check IaC tool lock", "Only IAC_TOOL terraform (or unset) continues; cloudformation stops the job: the drift check is for Terraform deployments only.", "Check the IaC tool of the environment"),
+            task("Check configuration", "Same checks as the deployment for dev: region, zone, three secrets, at least one API_WEIGHT_*, region equal to env.hcl.", "Validate environment configuration"),
+            task("Log in to AWS (OIDC)", CRED, "Configure AWS Credentials"),
+            task("Verify target account", ACCT, "Verify target AWS account"),
+        ],
+    ),
+    "f_plan": stage(
+        "drift-check.yml",
+        "drift",
+        "Plan only, never apply",
+        DEV_META,
+        "Part 2: one plan with -detailed-exitcode, classified in the summary. The job fails on drift or on a plan error, so GitHub notifies the owner.",
+        [
+            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling"),
+            task("Plan (detailed exit code)", "terragrunt plan -detailed-exitcode -lock=false; exit code 0 no changes, 2 changes, other error. The step itself always passes.", "Terragrunt Plan (detailed exit code)"),
+            task("Classify in the summary", "0: no drift. 2: plan_guard.py summary classifies backend retired, backend new, weights changed, other drift. Other: the error lines (for example the weights guard).", "Summary of the drift"),
+            task("Fail on drift or error", "Exit code 2 or any error fails the job; 0 passes.", "Fail when there is drift or an error"),
+        ],
+    ),
+}
+
+files = {
+    "ci.yml": {
+        "role": "Quality gates for the Terraform side: format, team standards, module validation and the Python unit tests. It never touches AWS.",
+        "triggers": ["pull request to develop or main", "called by deploy-dev.yml and deploy-prod.yml"],
+    },
+    "deploy-dev.yml": {
+        "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+        "triggers": [
+            "push to develop that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+            "manual (no inputs)",
+        ],
+    },
+    "deploy-prod.yml": {
+        "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+        "triggers": [
+            "push to main that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+            "manual (no inputs; only main passes the branch check)",
+        ],
+    },
+    "deploy.yml": {
+        "role": "The reusable Terragrunt deployment of one environment (one job, shown in two parts).",
+        "triggers": ["called by deploy-dev.yml and deploy-prod.yml (input environment)"],
+    },
+    "destroy-dev.yml": {
+        "role": "Manual teardown of dev with Terragrunt: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
+        "triggers": ["manual (inputs mode = plan | destroy, confirm), from develop only"],
+    },
+    "drift-check.yml": {
+        "role": "Daily read-only Terraform plan of dev; fails when the plan is not empty or cannot be computed.",
+        "triggers": ["schedule 17 6 * * * (daily 06:17 UTC)", "manual (no inputs)"],
+    },
+}

@@ -48,11 +48,15 @@ For local runs, an untracked `secrets.yml` next to `env.hcl` can provide the sam
 
 ## Workflows
 
+Every workflow, job and scenario as an offline page: [workflows-flow-animation.html](workflows-flow-animation.html)
+(regenerate with `python3 scripts/diagrams/workflows/build.py`).
+
 - **CI** (`ci.yml`; pull requests to `develop` and `main`, and reused by the deploys): `terraform fmt -check`,
   `terragrunt hcl fmt --check`, mandatory tags present and `repo-name` equal to the repository name, S3 backend
   present, `terraform validate` of the module.
 - **Deploy DEV / Deploy PROD:** run CI, then the reusable `deploy.yml`. Triggered by a push to `develop` / `main` that
-  changes `aws/**` or the workflows, or by hand. `deploy.yml` validates the branch and the
+  changes `aws/**` or the workflows (deploy job only when the repository variable `DEPLOY_ON_PUSH` is `true`; today
+  `false`, so a push runs CI only), or by hand (always deploys). `deploy.yml` validates the branch and the
   configuration, assumes the role, checks the account, runs `terragrunt plan -out=tfplan`, **refuses any delete or
   replacement** by reading the plan JSON with `aws/scripts/plan_guard.py check` (one exception, below), applies the same
   saved plan and writes the active weights in the job summary. One apply at a time per environment (concurrency group).

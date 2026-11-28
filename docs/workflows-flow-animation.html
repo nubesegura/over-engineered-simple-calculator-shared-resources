@@ -1,0 +1,2412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared resources: GitHub Actions pipelines</title>
+<style>
+:root{--bg:#f3f2f1;--panel:#fff;--ink:#242424;--mute:#605e5c;--line:#c8c6c4;--wire:#8a8886;--blue:#0078d4;--ok:#107c10;--bad:#c50f1f;--wait:#9a5b00;--skip:#8a8886;--soft:#eaf3fb;--softbad:#fdecee}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1b1a19;--panel:#292827;--ink:#f3f2f1;--mute:#b8b5b2;--line:#4a4846;--wire:#8a8886;--blue:#4fa9ee;--ok:#54b054;--bad:#f1707b;--wait:#f0a842;--skip:#979593;--soft:#12354f;--softbad:#4a2024}}
+:root[data-theme=dark]{--bg:#1b1a19;--panel:#292827;--ink:#f3f2f1;--mute:#b8b5b2;--line:#4a4846;--wire:#8a8886;--blue:#4fa9ee;--ok:#54b054;--bad:#f1707b;--wait:#f0a842;--skip:#979593;--soft:#12354f;--softbad:#4a2024}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",system-ui,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer;background:none;border:1px solid var(--line);border-radius:3px;padding:4px 11px}
+button:hover{border-color:var(--blue)}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+header{background:var(--panel);padding:13px 20px 0;border-bottom:1px solid var(--line)}
+h1{font-size:19px;font-weight:600;margin:0}.sub{color:var(--mute);margin:2px 0 8px}
+.views{display:flex;gap:4px;align-items:center}.views [role=tab]{border:0;border-bottom:2px solid transparent;border-radius:0;padding:7px 10px}
+.views [aria-selected=true]{border-color:var(--blue);font-weight:600}.views .sp{flex:1}
+main{display:grid;grid-template-columns:270px minmax(0,1fr);min-height:80vh}
+nav{background:var(--panel);border-right:1px solid var(--line);padding:10px}
+nav h2{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute);margin:12px 6px 4px}
+nav button{display:block;width:100%;text-align:left;border:0;padding:6px 8px;border-left:3px solid transparent}
+nav button[aria-current=true]{background:var(--soft);border-left-color:var(--blue);font-weight:600}
+section{padding:14px 18px;min-width:0}
+.desc{max-width:105ch;margin:2px 0 10px}h3{margin:0;font-size:17px}
+.ctl{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.ctl .pos{color:var(--mute);margin-left:6px}
+.cap{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--blue);padding:8px 12px;margin-bottom:10px;min-height:56px}
+.cap b{display:block}
+.view{overflow:auto;border:1px solid var(--line);background:var(--bg);max-height:76vh;overscroll-behavior:contain}
+.all .view{max-height:none}.sizer{position:relative}.canvas{position:absolute;left:0;top:0;transform-origin:0 0}
+.canvas svg{position:absolute;left:0;top:0}
+.zone{position:absolute;border:1px dashed var(--wire)}.zone>span{position:absolute;left:20px;top:14px;font-weight:600;font-size:15px}
+.frame{position:absolute;border:1px dashed var(--fc);border-radius:4px;background:color-mix(in srgb,var(--fc) 6%,transparent)}
+.frame>span{position:absolute;left:10px;top:3px;font-size:11.5px;color:var(--fc);font-weight:600;white-space:nowrap}
+.trig{position:absolute;background:var(--panel);border:1px solid var(--wire);border-radius:22px;overflow:hidden;box-shadow:0 2px 5px #0002}
+.trig .top{padding:16px 18px 11px;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--bg) 45%,var(--panel))}
+.trig .top b{font-size:15px;font-weight:600}.trig .low{padding:10px 18px;font-size:12.5px;overflow-wrap:anywhere}
+.trig .low i{font-style:normal;display:block;color:var(--mute);margin-top:6px;font-size:11.5px}
+.card{position:absolute;background:var(--panel);border:1px solid var(--wire);border-top:5px solid var(--st);box-shadow:0 2px 5px #0002;padding:0;text-align:left;border-radius:0;display:block;cursor:pointer;overflow:visible}
+.card .hd{height:101px;padding:7px 12px 0;border-bottom:1px solid var(--line)}
+.card .nm{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.card .stt{color:var(--st);display:block;font-size:12.5px;height:19px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chip{display:inline-block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:color-mix(in srgb,var(--fc) 14%,var(--panel));border:1px solid var(--fc);color:var(--ink);font:600 12px/18px Consolas,monospace;padding:0 7px;border-radius:9px}
+.card .jb{display:block;color:var(--mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tk{display:flex;gap:6px;height:20px;line-height:20px;padding:0 10px;font-size:12px;white-space:nowrap}
+.tk span:last-child{overflow:hidden;text-overflow:ellipsis}.tk .ic{width:14px;flex:none;text-align:center;font-weight:700}
+.tk.ok .ic{color:var(--ok)}.tk.run{background:var(--soft)}.tk.run .ic{color:var(--blue)}.tk.bad{background:var(--softbad)}.tk.bad .ic{color:var(--bad)}.tk.skip{color:var(--skip)}.tk.skip span:last-child{text-decoration:line-through}
+.card.pending{--st:var(--line)}.card.ok{--st:var(--ok)}.card.run{--st:var(--blue);box-shadow:0 0 0 3px color-mix(in srgb,var(--blue) 35%,transparent)}.card.bad{--st:var(--bad)}.card.skip{--st:var(--skip);opacity:.72}.card.wait{--st:var(--wait)}
+.card.pending .stt{color:var(--mute)}
+.gate{position:absolute;left:-26px;top:38px;width:30px;height:30px;border-radius:50%;background:var(--panel);border:2px solid var(--wait);display:grid;place-items:center}
+.gate svg{position:static;width:17px;height:17px}
+.wire{fill:none;stroke:var(--wire);stroke-width:1.6}.wire.run{stroke:var(--blue);stroke-width:2.6;stroke-dasharray:7 5;animation:m .6s linear infinite}.wire.ok{stroke:var(--ok);stroke-width:2}.wire.off{stroke-dasharray:3 4;opacity:.6}
+@keyframes m{to{stroke-dashoffset:-12}}
+@media (prefers-reduced-motion:reduce){.wire.run{animation:none}}
+aside{background:var(--panel);border:1px solid var(--line);margin-top:10px;padding:12px 14px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;vertical-align:top;padding:5px 8px;border-bottom:1px solid var(--line)}th{color:var(--mute);font-weight:600}
+code{font:12px Consolas,monospace;overflow-wrap:anywhere}
+details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;padding:8px 12px;overflow-x:auto}summary{cursor:pointer}
+.lg{display:flex;gap:14px;flex-wrap:wrap;color:var(--mute);font-size:12px;margin:8px 0}.lg b{font-weight:700}
+.allitem{margin-bottom:26px}
+.mute{color:var(--mute)}
+@media (max-width:800px){main{grid-template-columns:1fr}nav{border-right:0;border-bottom:1px solid var(--line);max-height:34vh;overflow:auto}section{padding:12px 16px}}
+@media print{nav,.ctl,.views{display:none}main{display:block}.view{max-height:none;overflow:visible}}
+</style>
+</head>
+<body>
+<header><h1 id="h"></h1><div class="sub" id="sub"></div><div class="views" role="tablist" id="views"></div></header>
+<main><nav id="nav" aria-label="Scenarios"></nav><section id="sec"></section></main>
+<script>
+const DATA = {
+ "title": "Shared resources: GitHub Actions pipelines",
+ "subtitle": "Six workflows: CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. All of them drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
+ "asOf": "2026-11-28",
+ "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop)",
+ "files": {
+  "ci.yml": {
+   "role": "Quality gates for the Terraform side: format, team standards, module validation and the Python unit tests. It never touches AWS.",
+   "triggers": [
+    "pull request to develop or main",
+    "called by deploy-dev.yml and deploy-prod.yml"
+   ],
+   "calls": []
+  },
+  "deploy-dev.yml": {
+   "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+   "triggers": [
+    "push to develop that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+    "manual (no inputs)"
+   ],
+   "calls": [
+    "ci.yml",
+    "deploy.yml"
+   ]
+  },
+  "deploy-prod.yml": {
+   "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+   "triggers": [
+    "push to main that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+    "manual (no inputs; only main passes the branch check)"
+   ],
+   "calls": [
+    "ci.yml",
+    "deploy.yml"
+   ]
+  },
+  "deploy.yml": {
+   "role": "The reusable Terragrunt deployment of one environment (one job, shown in two parts).",
+   "triggers": [
+    "called by deploy-dev.yml and deploy-prod.yml (input environment)"
+   ],
+   "calls": []
+  },
+  "destroy-dev.yml": {
+   "role": "Manual teardown of dev with Terragrunt: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
+   "triggers": [
+    "manual (inputs mode = plan | destroy, confirm), from develop only"
+   ],
+   "calls": []
+  },
+  "drift-check.yml": {
+   "role": "Daily read-only Terraform plan of dev; fails when the plan is not empty or cannot be computed.",
+   "triggers": [
+    "schedule 17 6 * * * (daily 06:17 UTC)",
+    "manual (no inputs)"
+   ],
+   "calls": []
+  }
+ },
+ "stages": {
+  "ci_iac": {
+   "file": "ci.yml",
+   "job": "iac",
+   "name": "IaC format and standards",
+   "meta": "ubuntu-latest, no AWS access",
+   "summary": "Checks the format of the Terraform module and the Terragrunt files, the mandatory tags and the S3 state backend. It reads files only.",
+   "tasks": [
+    {
+     "t": "Check out, set up tools",
+     "do": "Gets the code and installs the pinned Terraform and Terragrunt. Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Checkout Repository",
+      "Setup IaC Tooling"
+     ],
+     "lines": [
+      24,
+      27
+     ]
+    },
+    {
+     "t": "Check Terraform format",
+     "do": "terraform fmt -check -recursive on aws/terraform/modules; any unformatted file fails the job.",
+     "steps": [
+      "Terraform Format"
+     ],
+     "lines": [
+      33
+     ]
+    },
+    {
+     "t": "Check Terragrunt format",
+     "do": "terragrunt hcl fmt --check in aws/terraform/environments.",
+     "steps": [
+      "Terragrunt HCL Format"
+     ],
+     "lines": [
+      36
+     ]
+    },
+    {
+     "t": "Check mandatory tags",
+     "do": "root.hcl must list team-owner, project-name, app-name, repo-name and env-type, and repo-name must equal the repository name.",
+     "steps": [
+      "Validate mandatory tags in root.hcl"
+     ],
+     "lines": [
+      40
+     ]
+    },
+    {
+     "t": "Check S3 remote state",
+     "do": "root.hcl must declare backend = \"s3\" (not commented out).",
+     "steps": [
+      "Validate S3 remote state"
+     ],
+     "lines": [
+      56
+     ]
+    }
+   ]
+  },
+  "ci_validate": {
+   "file": "ci.yml",
+   "job": "terraform-validate",
+   "name": "Terraform validate",
+   "meta": "ubuntu-latest, no credentials",
+   "summary": "Initialises the api-hostname module without a backend and validates it. No AWS call.",
+   "tasks": [
+    {
+     "t": "Check out, set up tools",
+     "do": "Gets the code and installs the pinned Terraform and Terragrunt. Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Checkout Repository",
+      "Setup IaC Tooling"
+     ],
+     "lines": [
+      69,
+      72
+     ]
+    },
+    {
+     "t": "Validate the module",
+     "do": "terraform init -backend=false and terraform validate in aws/terraform/modules/api-hostname.",
+     "steps": [
+      "Validate Modules"
+     ],
+     "lines": [
+      78
+     ]
+    }
+   ]
+  },
+  "ci_tests": {
+   "file": "ci.yml",
+   "job": "plan-guard-tests",
+   "name": "Python unit tests",
+   "meta": "ubuntu-latest, Python 3.14, PyYAML 6.0.3, no AWS access",
+   "summary": "Runs every unittest file in aws/scripts/tests: the plan guard rules, the local change set helper (skipped: that helper is git-ignored) and the check that the two diagram pages are up to date. PyYAML is installed first; if it were missing, the diagram test fails instead of skipping because CI=true.",
+   "tasks": [
+    {
+     "t": "Check out code",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      92
+     ]
+    },
+    {
+     "t": "Set up Python 3.14",
+     "do": "actions/setup-python with Python 3.14.",
+     "steps": [
+      "Setup Python"
+     ],
+     "lines": [
+      95
+     ]
+    },
+    {
+     "t": "Install PyYAML",
+     "do": "pip install PyYAML==6.0.3, the only dependency of the diagram page builders.",
+     "steps": [
+      "Install test dependencies"
+     ],
+     "lines": [
+      100
+     ]
+    },
+    {
+     "t": "Run unittest discover",
+     "do": "python -m unittest discover -s aws/scripts/tests -v; any failing test fails the job, including a diagram page older than its sources.",
+     "steps": [
+      "Test aws/scripts (plan guard and diagram pages)"
+     ],
+     "lines": [
+      103
+     ]
+    }
+   ]
+  },
+  "d_guard": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Guards and login",
+   "meta": "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)",
+   "summary": "Part 1 of the single deploy job. The calling job starts it only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The branch, the owning IaC tool and the configuration are checked before any AWS call, then the job logs in and checks the account.",
+   "tasks": [
+    {
+     "t": "Check out code",
+     "do": "Gets the code of the branch that started the run.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      43
+     ]
+    },
+    {
+     "t": "Check branch matches env",
+     "do": "dev may only run from refs/heads/develop and prod only from refs/heads/main; any other branch stops the job.",
+     "steps": [
+      "Validate branch for the environment"
+     ],
+     "lines": [
+      49
+     ]
+    },
+    {
+     "t": "Check IaC tool lock",
+     "do": "Reads the GitHub environment variable IAC_TOOL: only terraform (or unset) continues. cloudformation stops the job and points to the local CloudFormation script.",
+     "steps": [
+      "Check the IaC tool of the environment"
+     ],
+     "lines": [
+      63
+     ]
+    },
+    {
+     "t": "Check configuration",
+     "do": "AWS_REGION, ROUTE53_ZONE_ID, the secrets ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL and at least one API_WEIGHT_* must be set; AWS_REGION must equal aws_region in env.hcl.",
+     "steps": [
+      "Validate environment configuration"
+     ],
+     "lines": [
+      76
+     ]
+    },
+    {
+     "t": "Log in to AWS (OIDC)",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "steps": [
+      "Configure AWS Credentials"
+     ],
+     "lines": [
+      111
+     ]
+    },
+    {
+     "t": "Verify target account",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops.",
+     "steps": [
+      "Verify target AWS account"
+     ],
+     "lines": [
+      118
+     ]
+    }
+   ]
+  },
+  "d_apply": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Plan, guard, apply",
+   "meta": "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)",
+   "summary": "Part 2 of the deploy job: Terragrunt plans the api-hostname unit once, the plan guard reads that saved plan, and the same file is applied.",
+   "tasks": [
+    {
+     "t": "Set up Terraform, Terragrunt",
+     "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Setup IaC Tooling"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Plan the unit",
+     "do": "terragrunt plan -out=tfplan in <env>/us-east-2/edge/api-hostname. The module reads the backend registry in SSM and fails when every published backend has weight 0.",
+     "steps": [
+      "Terragrunt Plan"
+     ],
+     "lines": [
+      136
+     ]
+    },
+    {
+     "t": "Refuse deletes, replacements",
+     "do": "aws/scripts/plan_guard.py check on the plan JSON: any delete or replacement fails, except the pure delete of a weighted record of a backend no longer published, of the ws record, or of a retired 90/60/15 day alarm. Retired items go to the job summary.",
+     "steps": [
+      "Refuse destroys and replacements"
+     ],
+     "lines": [
+      145
+     ]
+    },
+    {
+     "t": "Apply the saved plan",
+     "do": "terragrunt apply tfplan: exactly what the guard checked.",
+     "steps": [
+      "Terragrunt Apply"
+     ],
+     "lines": [
+      154
+     ]
+    },
+    {
+     "t": "Write the summary",
+     "do": "Host name and the weight of every published backend (terragrunt output) in the job summary.",
+     "steps": [
+      "Summary of the API edge"
+     ],
+     "lines": [
+      158
+     ]
+    }
+   ]
+  },
+  "x_guard": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Guards and login",
+   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV), 120 min",
+   "summary": "Part 1 of the destroy job: request, IaC tool lock and configuration are checked before AWS, then the job logs in to the dev account.",
+   "tasks": [
+    {
+     "t": "Check out code",
+     "do": "Gets the code of the branch that started the run.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      58
+     ]
+    },
+    {
+     "t": "Validate the request",
+     "do": "Only refs/heads/develop may run it; mode destroy also needs the repository name typed in confirm.",
+     "steps": [
+      "Validate the request"
+     ],
+     "lines": [
+      61
+     ]
+    },
+    {
+     "t": "Check IaC tool lock",
+     "do": "Only IAC_TOOL terraform (or unset) continues; cloudformation stops and points to the local destroy script.",
+     "steps": [
+      "Check the IaC tool of the environment"
+     ],
+     "lines": [
+      79
+     ]
+    },
+    {
+     "t": "Check configuration",
+     "do": "AWS_REGION, ROLE_ARN and AWS_ACCOUNT_ID must be set, and AWS_REGION must equal aws_region in dev/env.hcl.",
+     "steps": [
+      "Validate environment configuration"
+     ],
+     "lines": [
+      92
+     ]
+    },
+    {
+     "t": "Log in to AWS (OIDC)",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "steps": [
+      "Configure AWS Credentials"
+     ],
+     "lines": [
+      110
+     ]
+    },
+    {
+     "t": "Verify target account",
+     "do": "The caller account must equal AWS_ACCOUNT_ID; the account number is masked in the log.",
+     "steps": [
+      "Verify target AWS account"
+     ],
+     "lines": [
+      117
+     ]
+    }
+   ]
+  },
+  "x_run": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Plan and destroy",
+   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV), 120 min",
+   "summary": "Part 2: refuses to destroy while a backend still publishes its target, plans the destruction, and destroys only in mode destroy, then checks that nothing is left.",
+   "tasks": [
+    {
+     "t": "Set up Terraform, Terragrunt",
+     "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Setup IaC Tooling"
+     ],
+     "lines": [
+      128
+     ]
+    },
+    {
+     "t": "Check no backend published",
+     "do": "Lists /oecalc/dev/api-backends in SSM. A published backend is a warning in mode plan and stops mode destroy.",
+     "steps": [
+      "Check that no backend is still published"
+     ],
+     "lines": [
+      136
+     ]
+    },
+    {
+     "t": "Plan the destruction",
+     "do": "terragrunt run --all -- plan -destroy (lock timeout 300 s); the output is kept for the summary.",
+     "steps": [
+      "Plan the destruction"
+     ],
+     "lines": [
+      150
+     ]
+    },
+    {
+     "t": "Write the summary",
+     "do": "Plan lines per unit and up to 150 resources that would be destroyed, in the job summary.",
+     "steps": [
+      "Summary of what would be destroyed"
+     ],
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Destroy",
+     "do": "terragrunt run --all -- destroy -auto-approve.",
+     "steps": [
+      "Destroy"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      172
+     ]
+    },
+    {
+     "t": "Verify nothing left",
+     "do": "aws/scripts/post_destroy_check.py (read only, 4 retries 60 s apart): resources tagged repo-name and env-type=dev, plus untagged kinds by naming convention. Anything left fails the job.",
+     "steps": [
+      "Verify nothing is left behind"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      178
+     ]
+    }
+   ]
+  },
+  "f_guard": {
+   "file": "drift-check.yml",
+   "job": "drift",
+   "name": "Guards and login",
+   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
+   "summary": "Part 1 of the drift job: always checks out develop, then the same lock, configuration, login and account checks as the deployment.",
+   "tasks": [
+    {
+     "t": "Check out develop",
+     "do": "Gets the develop branch, whatever branch started the run (scheduled runs use the default branch copy of this file).",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      43
+     ]
+    },
+    {
+     "t": "Check IaC tool lock",
+     "do": "Only IAC_TOOL terraform (or unset) continues; cloudformation stops the job: the drift check is for Terraform deployments only.",
+     "steps": [
+      "Check the IaC tool of the environment"
+     ],
+     "lines": [
+      50
+     ]
+    },
+    {
+     "t": "Check configuration",
+     "do": "Same checks as the deployment for dev: region, zone, three secrets, at least one API_WEIGHT_*, region equal to env.hcl.",
+     "steps": [
+      "Validate environment configuration"
+     ],
+     "lines": [
+      63
+     ]
+    },
+    {
+     "t": "Log in to AWS (OIDC)",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "steps": [
+      "Configure AWS Credentials"
+     ],
+     "lines": [
+      95
+     ]
+    },
+    {
+     "t": "Verify target account",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops.",
+     "steps": [
+      "Verify target AWS account"
+     ],
+     "lines": [
+      102
+     ]
+    }
+   ]
+  },
+  "f_plan": {
+   "file": "drift-check.yml",
+   "job": "drift",
+   "name": "Plan only, never apply",
+   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
+   "summary": "Part 2: one plan with -detailed-exitcode, classified in the summary. The job fails on drift or on a plan error, so GitHub notifies the owner.",
+   "tasks": [
+    {
+     "t": "Set up Terraform, Terragrunt",
+     "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Setup IaC Tooling"
+     ],
+     "lines": [
+      112
+     ]
+    },
+    {
+     "t": "Plan (detailed exit code)",
+     "do": "terragrunt plan -detailed-exitcode -lock=false; exit code 0 no changes, 2 changes, other error. The step itself always passes.",
+     "steps": [
+      "Terragrunt Plan (detailed exit code)"
+     ],
+     "lines": [
+      120
+     ]
+    },
+    {
+     "t": "Classify in the summary",
+     "do": "0: no drift. 2: plan_guard.py summary classifies backend retired, backend new, weights changed, other drift. Other: the error lines (for example the weights guard).",
+     "steps": [
+      "Summary of the drift"
+     ],
+     "lines": [
+      130
+     ]
+    },
+    {
+     "t": "Fail on drift or error",
+     "do": "Exit code 2 or any error fails the job; 0 passes.",
+     "steps": [
+      "Fail when there is drift or an error"
+     ],
+     "lines": [
+      157
+     ]
+    }
+   ]
+  }
+ },
+ "scenarios": [
+  {
+   "id": "ci-pr",
+   "group": "Pull requests (CI)",
+   "title": "Pull request, all green",
+   "desc": "A pull request to develop or main. ci.yml has no push trigger: a push to a feature branch starts nothing, and a push to develop or main starts CI only through the deploy workflows.",
+   "result": "All three gates green. Nothing is deployed.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-fmt",
+   "group": "Pull requests (CI)",
+   "title": "Unformatted Terraform",
+   "desc": "A .tf file of the module is not formatted.",
+   "result": "The CI run is red; the other two jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "terraform fmt -check finds an unformatted file; the later tasks of this job do not run."
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-tags",
+   "group": "Pull requests (CI)",
+   "title": "Mandatory tag missing",
+   "desc": "root.hcl lost one of the five mandatory tags, or repo-name does not equal the repository name.",
+   "result": "Red; the error names the missing tag.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "The tag check stops the job."
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-val",
+   "group": "Pull requests (CI)",
+   "title": "Module does not validate",
+   "desc": "A Terraform error in aws/terraform/modules/api-hostname (unknown variable, bad reference).",
+   "result": "Red; the other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "terraform validate fails."
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-test",
+   "group": "Pull requests (CI)",
+   "title": "A unit test fails",
+   "desc": "A plan guard rule changed without its test, or a diagram page is older than its sources (a workflow, the template or a scene changed without rebuilding the page).",
+   "result": "Red; the other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "unittest reports a failure."
+    }
+   ]
+  },
+  {
+   "id": "ci-pip",
+   "group": "Pull requests (CI)",
+   "title": "PyYAML cannot be installed",
+   "desc": "pip cannot download PyYAML 6.0.3 (for example the package index is unreachable).",
+   "result": "Red; no unit test runs. The other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "pip install fails; the tests do not run."
+    }
+   ]
+  },
+  {
+   "id": "dev-cfn",
+   "group": "Deploy DEV",
+   "title": "Manual run, dev is CloudFormation (today)",
+   "desc": "Today dev is deployed with CloudFormation from the owner's machine (stack oecalc-shared-api-hostname-dev) and IAC_TOOL is cloudformation in the dev GitHub environment. A manual run always reaches the deploy job.",
+   "result": "Red by design, before any AWS call. Nothing is planned or applied; dev is changed only with the local CloudFormation script.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The IaC tool lock stops the job: IAC_TOOL is cloudformation."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-push-ci",
+   "group": "Deploy DEV",
+   "title": "Push to develop: CI only (today)",
+   "desc": "A push to develop that changes the Terraform files or the workflows. DEPLOY_ON_PUSH is false, so the deploy job is skipped. Changes under aws/cloudformation, aws/scripts or docs only do not match the paths filter and start nothing.",
+   "result": "Green after CI; nothing is deployed. Run the workflow by hand to deploy.",
+   "trigger": {
+    "type": "push",
+    "title": "Push to develop",
+    "ref": "develop",
+    "inputs": [
+     "DEPLOY_ON_PUSH = false (repository variable, today)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: on a push the deploy job runs only when the repository variable DEPLOY_ON_PUSH is 'true'."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    }
+   ]
+  },
+  {
+   "id": "dev-push",
+   "group": "Deploy DEV",
+   "title": "Push to develop, DEPLOY_ON_PUSH true",
+   "desc": "A push to develop that matches the paths filter while the repository variable DEPLOY_ON_PUSH is 'true' and IAC_TOOL is terraform or unset.",
+   "result": "dev is planned, checked by the guard and applied; the summary lists the weights.",
+   "trigger": {
+    "type": "push",
+    "title": "Push to develop",
+    "ref": "develop",
+    "inputs": [
+     "DEPLOY_ON_PUSH = true",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The plan has no delete or replacement; the same saved plan is applied."
+    }
+   ]
+  },
+  {
+   "id": "dev-weight",
+   "group": "Deploy DEV",
+   "title": "Manual run after a weight change",
+   "desc": "The owner changed API_WEIGHT_<NAME> in the dev environment and runs Deploy DEV by hand from develop (a weight is a variable, not a file, so no push happens).",
+   "result": "The weighted records are updated in place; the summary shows the new weights.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Only in-place weight updates in the plan; the guard allows them."
+    }
+   ]
+  },
+  {
+   "id": "dev-retire",
+   "group": "Deploy DEV",
+   "title": "Retire a destroyed backend",
+   "desc": "A backend repository was destroyed, so its SSM registry parameters are gone and its weighted record must go.",
+   "result": "Green. The record is deleted and listed under Retired in the job summary.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "The plan only deletes aws_route53_record.api[<name>] of a backend no longer published: the one delete the guard allows."
+    }
+   ]
+  },
+  {
+   "id": "dev-guard",
+   "group": "Deploy DEV",
+   "title": "Guard refuses a delete",
+   "desc": "The plan deletes or replaces something else: the certificate, an alarm of 30 or 7 days, the subscription (a new SUPPORT_EMAIL replaces it) or a record that stays published.",
+   "result": "Red; nothing applied. The change needs a reviewed manual run outside the CI.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "plan_guard.py check refuses the plan; apply and summary do not run."
+    }
+   ]
+  },
+  {
+   "id": "dev-zero",
+   "group": "Deploy DEV",
+   "title": "Every weight is 0",
+   "desc": "Every published backend has weight 0 (for example after retiring the only backend with traffic).",
+   "result": "Red at plan time; nothing applied. Raise a remaining weight first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The weights guard precondition of the module fails the plan."
+    }
+   ]
+  },
+  {
+   "id": "dev-conf",
+   "group": "Deploy DEV",
+   "title": "Missing configuration",
+   "desc": "A variable, a secret or every API_WEIGHT_* is missing in the dev environment, or AWS_REGION differs from env.hcl.",
+   "result": "Red before AWS; the missing names are printed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "The configuration check lists what is missing."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-acct",
+   "group": "Deploy DEV",
+   "title": "Wrong AWS account",
+   "desc": "The ROLE_ARN secret points to a role in another account.",
+   "result": "Red; nothing planned.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "The caller account differs from AWS_ACCOUNT_ID."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-branch",
+   "group": "Deploy DEV",
+   "title": "Manual run from another branch",
+   "desc": "Run workflow is started from a feature branch. CI runs, then the branch check refuses dev.",
+   "result": "Red; the role is never assumed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "feature branch",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Only develop may deploy dev."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-ci",
+   "group": "Deploy DEV",
+   "title": "CI fails on the pushed commit",
+   "desc": "A push to develop whose commit breaks a CI gate.",
+   "result": "Red; the deployment never starts.",
+   "trigger": {
+    "type": "push",
+    "title": "Push to develop",
+    "ref": "develop",
+    "inputs": [
+     "DEPLOY_ON_PUSH = true",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "terraform fmt -check fails."
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Skipped: deploy needs ci, and a CI job failed."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    }
+   ]
+  },
+  {
+   "id": "prod-push-ci",
+   "group": "Deploy PROD",
+   "title": "Push to main: CI only (today)",
+   "desc": "A merge to main that changes the Terraform files or the workflows. DEPLOY_ON_PUSH is false, so the deploy job is skipped.",
+   "result": "Green after CI; prod is not touched. Run Deploy PROD by hand from main to deploy.",
+   "trigger": {
+    "type": "push",
+    "title": "Push to main",
+    "ref": "main",
+    "inputs": [
+     "DEPLOY_ON_PUSH = false (repository variable, today)"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Skipped: on a push the deploy job runs only when the repository variable DEPLOY_ON_PUSH is 'true'."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    }
+   ]
+  },
+  {
+   "id": "prod-run",
+   "group": "Deploy PROD",
+   "title": "Manual run from main, approved",
+   "desc": "Run workflow of Deploy PROD from main (a push deploys only when DEPLOY_ON_PUSH is 'true'). prod has never been deployed: the README asks for a read-only listing of the old state key before the first run (a manual check, not in the YAML).",
+   "result": "prod is planned, guarded and applied with Terraform.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "note": "The same saved plan is applied after the guard."
+    }
+   ]
+  },
+  {
+   "id": "prod-reject",
+   "group": "Deploy PROD",
+   "title": "Approval rejected",
+   "desc": "A reviewer of the prod environment rejects the deployment.",
+   "result": "Nothing runs in AWS; the run ends as rejected.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
+     "outcome": "rejected",
+     "note": "The reviewer rejects the deployment: the job never starts."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    }
+   ]
+  },
+  {
+   "id": "prod-guard",
+   "group": "Deploy PROD",
+   "title": "prod plan refused by the guard",
+   "desc": "The prod plan deletes or replaces a protected resource.",
+   "result": "Red; nothing applied in prod.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
+     "note": "Branch, IaC tool, configuration and account checks pass."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "plan_guard.py check refuses the plan."
+    }
+   ]
+  },
+  {
+   "id": "prod-branch",
+   "group": "Deploy PROD",
+   "title": "Manual run not from main",
+   "desc": "Run workflow of Deploy PROD from develop or a feature branch.",
+   "result": "Red at the branch check; the prod role is never assumed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "after": [
+      "iac",
+      "val",
+      "tst"
+     ],
+     "via": "deploy-prod.yml",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Only main may deploy prod."
+    },
+    {
+     "id": "da",
+     "stage": "d_apply",
+     "lane": 0,
+     "after": [
+      "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "x-cfn",
+   "group": "Destroy DEV",
+   "title": "dev owned by CloudFormation (today)",
+   "desc": "The workflow is run while IAC_TOOL is cloudformation, which is the case today.",
+   "result": "Red before AWS; the stack is destroyed only with the local destroy script.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The IaC tool lock stops the job."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "x-plan",
+   "group": "Destroy DEV",
+   "title": "Mode plan (default)",
+   "desc": "The first, safe run: shows what Terragrunt would destroy.",
+   "result": "Green; nothing destroyed. The summary lists the resources.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = plan",
+     "confirm = (empty)",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, lock, configuration and account checks pass."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "skip": [
+      4,
+      5
+     ],
+     "note": "Destroy and the final check are skipped in mode plan."
+    }
+   ]
+  },
+  {
+   "id": "x-destroy",
+   "group": "Destroy DEV",
+   "title": "Mode destroy, confirmed",
+   "desc": "No backend publishes its target any more and the repository name is typed in confirm.",
+   "result": "dev of this repository is destroyed and the read-only check finds nothing left.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, lock, configuration and account checks pass."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "note": "Destroy, then post_destroy_check.py finds nothing."
+    }
+   ]
+  },
+  {
+   "id": "x-confirm",
+   "group": "Destroy DEV",
+   "title": "Wrong confirmation text",
+   "desc": "Mode destroy with a confirm that is not the repository name.",
+   "result": "Red before AWS.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = anything else",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The request check refuses the confirmation."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "x-backend",
+   "group": "Destroy DEV",
+   "title": "A backend is still published",
+   "desc": "Mode destroy while a backend (ecs, sls...) still publishes under /oecalc/dev/api-backends.",
+   "result": "Red; nothing destroyed. Destroy the backends first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, lock, configuration and account checks pass."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Destroy the backends first, then run again."
+    }
+   ]
+  },
+  {
+   "id": "x-left",
+   "group": "Destroy DEV",
+   "title": "Something is left behind",
+   "desc": "The destroy finished but the read-only check still finds a resource of this repository (deletes can lag; it retries 4 times).",
+   "result": "Red; the summary lists what is left.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, lock, configuration and account checks pass."
+    },
+    {
+     "id": "xr",
+     "stage": "x_run",
+     "lane": 0,
+     "after": [
+      "xg"
+     ],
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "post_destroy_check.py exits 1."
+    }
+   ]
+  },
+  {
+   "id": "f-cfn",
+   "group": "Drift check DEV",
+   "title": "dev owned by CloudFormation (today)",
+   "desc": "The daily run while IAC_TOOL is cloudformation, which is the case today.",
+   "result": "Red every day by design; GitHub notifies the owner. It does not check the CloudFormation stack.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The IaC tool lock stops the job."
+    },
+    {
+     "id": "fp",
+     "stage": "f_plan",
+     "lane": 0,
+     "after": [
+      "fg"
+     ],
+     "via": "drift-check.yml",
+     "outcome": "skipped",
+     "note": "Never starts: part 1 of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "f-none",
+   "group": "Drift check DEV",
+   "title": "No drift",
+   "desc": "Terraform owns dev and the plan is empty.",
+   "result": "Green.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Lock, configuration and account checks pass."
+    },
+    {
+     "id": "fp",
+     "stage": "f_plan",
+     "lane": 0,
+     "after": [
+      "fg"
+     ],
+     "via": "drift-check.yml",
+     "note": "Exit code 0: no drift."
+    }
+   ]
+  },
+  {
+   "id": "f-drift",
+   "group": "Drift check DEV",
+   "title": "Drift found",
+   "desc": "A backend was destroyed or published, a weight variable changed, or something changed outside Terraform.",
+   "result": "Red; the summary classifies the change. Run Deploy DEV after reviewing it.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Lock, configuration and account checks pass."
+    },
+    {
+     "id": "fp",
+     "stage": "f_plan",
+     "lane": 0,
+     "after": [
+      "fg"
+     ],
+     "via": "drift-check.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "Exit code 2: the summary classifies the change, then the job fails."
+    }
+   ]
+  },
+  {
+   "id": "f-error",
+   "group": "Drift check DEV",
+   "title": "Plan error",
+   "desc": "The plan cannot be computed, for example the weights guard fails because every published backend has weight 0.",
+   "result": "Red; the error lines are in the summary.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Lock, configuration and account checks pass."
+    },
+    {
+     "id": "fp",
+     "stage": "f_plan",
+     "lane": 0,
+     "after": [
+      "fg"
+     ],
+     "via": "drift-check.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "Any other exit code: the summary shows the error lines, then the job fails."
+    }
+   ]
+  },
+  {
+   "id": "f-manual",
+   "group": "Drift check DEV",
+   "title": "Manual run, no drift",
+   "desc": "Run workflow by hand from any branch: it still plans develop.",
+   "result": "Green.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Lock, configuration and account checks pass."
+    },
+    {
+     "id": "fp",
+     "stage": "f_plan",
+     "lane": 0,
+     "after": [
+      "fg"
+     ],
+     "via": "drift-check.yml",
+     "note": "Exit code 0."
+    }
+   ]
+  }
+ ]
+};
+/* ENGINE: generic, do not edit. All content comes from DATA. */
+const $=s=>document.querySelector(s),E=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const NS='http://www.w3.org/2000/svg';
+const W=262,HEAD=106,TH=20,CG=66,X0=300,Y0=70,LG=58;
+const PAL=['#0078d4','#8764b8','#c2410c','#038387','#b4009e','#6b7a00','#4f6bed','#a4262c'];
+const FN=Object.keys(DATA.files),FC=f=>PAL[FN.indexOf(f)%PAL.length];
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let view='one',sc=0,pos=0,timer=null,fit=true,sel=null,cur=null;
+const TRIG={push:'⚡ Push',pr:'⇄ Pull request',manual:'▶ Manual run',schedule:'⏰ Schedule',call:'↪ Called workflow'};
+
+function layout(s){
+  const by={};s.stages.forEach(i=>by[i.id]=i);
+  const dep=i=>i._c??(i._c=(i.after||[]).length?1+Math.max(...i.after.map(a=>dep(by[a]))):0);
+  const lanes={};
+  s.stages.forEach(i=>{dep(i);i._d=DATA.stages[i.stage];i._h=HEAD+i._d.tasks.length*TH+8;const l=i.lane||0;lanes[l]=Math.max(lanes[l]||0,i._h)});
+  let y=Y0+26;const ly={};Object.keys(lanes).sort((a,b)=>a-b).forEach(l=>{ly[l]=y;y+=lanes[l]+LG});
+  s.stages.forEach(i=>{i._x=X0+34+i._c*(W+CG);i._y=ly[i.lane||0];i._bot=ly[i.lane||0]+lanes[i.lane||0]});
+  const w=Math.max(...s.stages.map(i=>i._x))+W+34;
+  return {by,w,h:Math.max(y,430),waves:Math.max(...s.stages.map(i=>i._c))+1};
+}
+/* A frame of the animation is one tick: [wave, tick]. Tick -1 is the approval wait. */
+function frames(s,L){
+  const f=[[-1,0]];
+  for(let w=0;w<L.waves;w++){
+    const m=s.stages.filter(i=>i._c===w);
+    if(m.some(i=>i.approval&&i.outcome!=='skipped'))f.push([w,-1]);
+    const live=m.filter(i=>i.outcome!=='skipped'&&i.outcome!=='rejected');
+    const n=live.length?Math.max(...live.map(i=>i.outcome==='failed'?lastTask(i)+1:i._d.tasks.length)):1;
+    for(let t=0;t<n;t++)f.push([w,t]);
+  }
+  f.push([L.waves,0]);return f;
+}
+function lastTask(i){let l=i.failAt;i._d.tasks.forEach((t,k)=>{if(t.always&&k>l)l=k});return l}
+function taskEnd(i,k){
+  const t=i._d.tasks[k];
+  if(i.outcome==='skipped'||i.outcome==='rejected'||(i.skip||[]).includes(k))return 'skip';
+  if(i.outcome==='canceled'&&!i.skip)return 'skip';
+  if(i.outcome==='failed'){if(k===i.failAt)return 'bad';if(k>i.failAt&&!t.always)return 'skip'}
+  return 'ok';
+}
+function stateOf(i,[w,t]){
+  const end={failed:'bad',skipped:'skip',rejected:'bad',canceled:'skip'}[i.outcome]||'ok';
+  const T=i._d.tasks.map((_,k)=>taskEnd(i,k)),n=T.length;
+  if(i._c<w)return{c:end,t:T};
+  if(i._c>w)return{c:'pending',t:T.map(()=>'')};
+  if(i.outcome==='skipped')return{c:'skip',t:T};
+  if(t===-1)return i.approval?{c:'wait',t:T.map(()=>'')}:{c:'pending',t:T.map(()=>'')};
+  if(i.outcome==='rejected')return{c:'bad',t:T};
+  const lim=i.outcome==='failed'?lastTask(i)+1:n;
+  if(t>=lim)return{c:end,t:T};
+  return{c:'run',t:T.map((x,k)=>k<t?x:k===t?(x==='skip'?'skip':'run'):'')};
+}
+const LBL={pending:'Not started',ok:'✔ Succeeded',run:'◔ In progress',bad:'✖ Failed',skip:'⊖ Skipped',wait:'⏳ Pending approval'};
+const IC={ok:'✓',run:'●',bad:'✕',skip:'–','':'○'};
+function draw(s,L,fr,host,onPick){
+  const c=E('div','canvas');c.style.width=L.w+'px';c.style.height=L.h+'px';
+  const zone=(x,w,t)=>{const z=E('div','zone');z.style.cssText=`left:${x}px;top:12px;width:${w}px;height:${L.h-24}px`;z.append(E('span','',t));c.append(z)};
+  zone(12,X0-64,'Trigger');zone(X0,L.w-X0-12,'Stages');
+  const svg=document.createElementNS(NS,'svg');svg.setAttribute('width',L.w);svg.setAttribute('height',L.h);
+  /* job frames: boxes that belong to the same YAML job */
+  const jobs={};s.stages.forEach(i=>{const k=i._d.file+'|'+i._d.job+'|'+(i.run||'');(jobs[k]=jobs[k]||[]).push(i)});
+  Object.values(jobs).filter(a=>a.length>1).forEach(a=>{
+    const x=Math.min(...a.map(i=>i._x))-24,y=Math.min(...a.map(i=>i._y))-26,r=Math.max(...a.map(i=>i._x))+W+12,b=Math.max(...a.map(i=>i._y+i._h))+12;
+    const f=E('div','frame');f.style.cssText=`left:${x}px;top:${y}px;width:${r-x}px;height:${b-y}px;--fc:${FC(a[0]._d.file)}`;
+    f.append(E('span','',`One job: ${a[0]._d.file} › ${a[0]._d.job} (${a.length} boxes, same runner)`));c.append(f)});
+  c.append(svg);
+  const wire=(d,k)=>{const p=document.createElementNS(NS,'path');p.setAttribute('d',d);p.setAttribute('class','wire '+k);svg.append(p)};
+  s.stages.forEach(i=>{
+    const st=stateOf(i,fr),cls=i.outcome==='skipped'?'off':(st.c==='run'||st.c==='wait')?'run':st.c==='pending'?'':'ok';
+    const ty=i._y+58,tx=i._x;
+    if(!(i.after||[]).length){const sy=190,mx=X0+6;wire(`M${X0-70} ${sy}H${mx}V${ty}H${tx}`,cls);return}
+    i.after.forEach(a=>{const p=L.by[a],sx=p._x+W,sy=p._y+58,mx=tx-36;
+      if(i._c-p._c===1)wire(`M${sx} ${sy}H${mx}V${ty}H${tx}`,cls);
+      else{const ch=p._bot+LG/2-8;wire(`M${sx} ${sy}H${sx+18}V${ch}H${mx}V${ty}H${tx}`,cls)}})});
+  const g=E('div','trig');g.style.cssText=`left:30px;top:${Y0}px;width:${X0-100}px`;
+  const top=E('div','top');top.append(E('b','',s.trigger.title),E('div','mute',TRIG[s.trigger.type]));
+  const low=E('div','low');const kv=(k,v)=>{if(v){low.append(E('i','',k));const d=E('div');d.textContent=v;low.append(d)}};
+  low.append(E('i','','Starts in'));const ch=E('span','chip',s.trigger.entry);ch.style.setProperty('--fc',FC(s.trigger.entry));low.append(ch);
+  kv('Branch / ref',s.trigger.ref);(s.trigger.inputs||[]).forEach((v,n)=>kv(n?'':'Inputs and switches',v));
+  g.append(top,low);c.append(g);
+  s.stages.forEach(i=>{
+    const st=stateOf(i,fr),d=i._d,b=E('button','card '+st.c);b.style.cssText=`left:${i._x}px;top:${i._y}px;width:${W}px;height:${i._h}px`;
+    const nm=i.name||d.name,hd=E('span','hd');hd.style.display='block';
+    hd.append(E('span','nm',nm),E('span','stt',st.c==='bad'&&i.outcome==='rejected'?'✖ Rejected':st.c==='skip'&&i.outcome==='canceled'?'⊘ Canceled':LBL[st.c]));
+    const fc=E('span','chip',d.file);fc.style.setProperty('--fc',FC(d.file));hd.append(fc,E('span','jb','job: '+d.job+(i.via&&i.via!==d.file?'  ·  called by '+i.via:'')));
+    b.append(hd);
+    d.tasks.forEach((t,k)=>{const r=E('span','tk '+st.t[k]);r.append(E('span','ic',IC[st.t[k]]),E('span','',t.t));r.title=t.t+(t.if?' ('+t.if+')':'');b.append(r)});
+    if(i.approval){const q=E('span','gate');q.title=i.approval;q.innerHTML='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="5" r="2.8"/><path d="M2.5 14c.4-3.4 2.6-5 5.5-5s5.1 1.6 5.5 5"/></svg>';b.append(q)}
+    b.setAttribute('aria-label',`${nm}, ${d.file}, ${LBL[st.c]}`);b.dataset.id=i.id;b.onclick=()=>onPick(i);c.append(b)});
+  const z=E('div','sizer');z.append(c);host.replaceChildren(z);
+  const av=host.clientWidth||1100,k=fit?Math.max(Math.min(1,(av-4)/L.w),view==='all'?.3:.62):1;
+  c.style.transform=`scale(${k})`;z.style.width=L.w*k+'px';z.style.height=L.h*k+'px';return k;
+}
+function caption(s,L,[w,t]){
+  if(w===-1)return[s.title,`${TRIG[s.trigger.type]}: ${s.trigger.title}. The run starts in ${s.trigger.entry}.`];
+  if(w===L.waves)return['Result',s.result];
+  const m=s.stages.filter(i=>i._c===w);
+  if(t===-1)return['Waiting for approval',m.filter(i=>i.approval).map(i=>(i.name||i._d.name)+': '+i.approval).join(' ')];
+  return[m.map(i=>(i.name||i._d.name)+' ['+i._d.file+']').join('  +  '),m.map(i=>i.note||(i.outcome==='skipped'?(i.name||i._d.name)+' is skipped.':i._d.summary)).join(' ')];
+}
+function detail(i){
+  const d=i._d,a=E('aside');a.append(E('h3','',(i.name||d.name)));
+  a.append(E('p','',d.summary+(i.note?' In this scenario: '+i.note:'')));
+  const p=E('p','mute',`File: .github/workflows/${d.file} · job: ${d.job}${d.meta?' · '+d.meta:''}${i.approval?' · approval: '+i.approval:''}`);a.append(p,tasks(d,i));return a;
+}
+function tasks(d,i){
+  const t=E('table'),h=E('tr');['Task','What it runs','YAML step(s) and line','Condition'].concat(i?['In this scenario']:[]).forEach(x=>h.append(E('th','',x)));t.append(h);
+  d.tasks.forEach((k,n)=>{const r=E('tr');r.append(E('td','',k.t),E('td','',k.do));const td=E('td');k.steps.forEach((x,j)=>{const q=E('div');q.append(E('code','',x+'  L'+k.lines[j]));td.append(q)});r.append(td,E('td','',k.if||'always in order'));
+    if(i)r.append(E('td','',{ok:'Runs',bad:'Fails',skip:'Skipped'}[taskEnd(i,n)]));t.append(r)});return t;
+}
+function legend(){const l=E('div','lg');[['✓','succeeded'],['●','in progress'],['✕','failed'],['–','skipped in this scenario'],['○','not started'],['◯ person','manual approval (GitHub environment)'],['[ - - ]','dashed frame: boxes of one YAML job']].forEach(([a,b])=>{const s=E('span');s.append(E('b','',a+' '),b);l.append(s)});return l}
+function show(reset){
+  const s=DATA.scenarios[sc],sec=$('#sec');
+  if(reset){stop();pos=0;sel=null;cur={s,L:layout(s)};cur.F=frames(s,cur.L);pos=cur.F.length-1;
+    sec.className='';sec.replaceChildren();
+    const ctl=E('div','ctl'),B=(t,f,id)=>{const b=E('button','',t);b.onclick=f;if(id)b.id=id;ctl.append(b)};
+    B('▶ Play',play,'pl');B('⏮ Start',()=>{stop();pos=0;show()});B('◀ Prev',()=>go(-1));B('Next ▶',()=>go(1));B('Next stage ⏭',()=>{stop();const w=cur.F[pos][0];while(pos<cur.F.length-1&&cur.F[pos][0]===w)pos++;show()});B('Final state',()=>{stop();pos=cur.F.length-1;show()});B('Fit / 100%',()=>{fit=!fit;show()});ctl.append(E('span','pos'));
+    const cap=E('div','cap');cap.setAttribute('aria-live','polite');
+    const v=E('div','view');v.id='v';v.tabIndex=0;v.setAttribute('aria-label','Pipeline diagram');
+    sec.append(E('h3','',s.title),E('p','desc',s.desc),ctl,cap,v,legend(),E('div','dt'),E('p','mute',`As of ${DATA.asOf}. Source: ${DATA.source}. Click a box to see its tasks, YAML steps and line numbers.`));
+  }
+  const {L,F}=cur,v=$('#v'),sl=v.scrollLeft,stp=v.scrollTop,foc=document.activeElement?.dataset?.id;
+  const k=draw(s,L,F[pos],v,i=>{sel=i;$('.dt').replaceChildren(detail(i))});v.scrollLeft=sl;v.scrollTop=stp;
+  if(foc)v.querySelector(`[data-id="${foc}"]`)?.focus({preventScroll:true});
+  const [a,b]=caption(s,L,F[pos]);$('.cap').replaceChildren(E('b','',a),E('span','',b));
+  $('.pos').textContent=`Step ${pos+1} of ${F.length}`;
+  const act=s.stages.filter(i=>i._c===F[pos][0]);
+  if(act.length&&!reset){const x=act[0]._x*k;if(x<v.scrollLeft+20||x+W*k>v.scrollLeft+v.clientWidth-20)v.scrollLeft=Math.max(0,x-v.clientWidth/3);const y=act[0]._y*k;if(act.length===1&&(y<v.scrollTop||y+120>v.scrollTop+v.clientHeight))v.scrollTop=Math.max(0,y-60)}
+  $('#pl').textContent=timer?'⏸ Pause':'▶ Play';
+  history.replaceState(null,'',`#scene=${sc+1}&step=${pos+1}`);
+}
+function go(n){stop();pos=Math.max(0,Math.min(cur.F.length-1,pos+n));show()}
+function stop(){clearTimeout(timer);timer=null}
+function play(){if(timer){stop();show();return}if(pos>=cur.F.length-1)pos=0;
+  const tick=()=>{if(pos>=cur.F.length-1){stop();show();return}pos++;timer=setTimeout(tick,cur.F[pos][1]===-1?2600:still?1800:cur.F[pos][1]===0?1900:850);show()};
+  timer=setTimeout(tick,1300);show()}
+function showAll(){stop();const sec=$('#sec');sec.className='all';sec.replaceChildren(E('h3','','All scenarios, final state'),legend());
+  DATA.scenarios.forEach((s,n)=>{const d=E('div','allitem');d.append(E('h3','',(n+1)+'. '+s.title),E('p','desc',s.desc));const v=E('div','view');d.append(v,E('p','desc','Result: '+s.result));sec.append(d);const L=layout(s);draw(s,L,[L.waves,0],v,()=>{view='one';sc=n;render()})})}
+function showFiles(){stop();const sec=$('#sec');sec.className='';sec.replaceChildren(E('h3','','YAML guide: every workflow file, job and task'));
+  FN.forEach(f=>{const x=DATA.files[f],d=E('details');d.open=true;const s=E('summary'),c=E('span','chip',f);c.style.setProperty('--fc',FC(f));s.append(c,' '+x.role);d.append(s,E('p','mute','Starts on: '+x.triggers.join('; ')+(x.calls&&x.calls.length?'. Calls: '+x.calls.join(', '):'')));
+    Object.values(DATA.stages).filter(g=>g.file===f).forEach(g=>{const h=E('p');h.append(E('b','',g.name),E('span','mute',`  job: ${g.job}${g.meta?' · '+g.meta:''}`));d.append(h,E('p','',g.summary),tasks(g))});
+    const u=DATA.scenarios.filter(q=>q.trigger.entry===f||q.stages.some(i=>DATA.stages[i.stage].file===f)).map(q=>q.title);d.append(E('p','mute','Seen in: '+u.join(' | ')));sec.append(d)})}
+function render(){
+  $('#views').replaceChildren();[['one','Pipeline'],['all','All scenarios'],['files','YAML guide']].forEach(([k,t])=>{const b=E('button','',t);b.setAttribute('role','tab');b.setAttribute('aria-selected',view===k);b.onclick=()=>{view=k;render()};$('#views').append(b)});
+  const th=E('button','','Theme');th.onclick=()=>{const r=document.documentElement,d=r.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');r.dataset.theme=d==='dark'?'light':'dark'};$('#views').append(E('span','sp'),th);
+  const nav=$('#nav');nav.replaceChildren();let g='';DATA.scenarios.forEach((s,n)=>{if(s.group!==g){g=s.group;nav.append(E('h2','',g))}const b=E('button','',(n+1)+'. '+s.title);b.setAttribute('aria-current',view==='one'&&n===sc);b.onclick=()=>{view='one';sc=n;render()};nav.append(b)});
+  view==='one'?show(true):view==='all'?showAll():showFiles();
+}
+document.addEventListener('keydown',e=>{if(view!=='one'||e.ctrlKey||e.metaKey||e.altKey||/^(BUTTON|SUMMARY)$/.test(e.target.tagName)&&e.key===' ')return;
+  if(e.key==='ArrowRight'){go(1);e.preventDefault()}else if(e.key==='ArrowLeft'){go(-1);e.preventDefault()}else if(e.key===' '){play();e.preventDefault()}});
+addEventListener('resize',()=>{if(view==='one')show();else if(view==='all')showAll()});
+$('#h').textContent=DATA.title;$('#sub').textContent=DATA.subtitle;
+const q=new URLSearchParams(location.hash.slice(1));
+if(q.get('theme'))document.documentElement.dataset.theme=q.get('theme');
+if(q.get('view'))view=q.get('view');sc=Math.max(0,Math.min(DATA.scenarios.length-1,(+q.get('scene')||1)-1));const st0=+q.get('step');render();
+if(view==='one'&&st0){pos=Math.max(0,Math.min(cur.F.length-1,st0-1));show()}
+</script>
+</body>
+</html>
