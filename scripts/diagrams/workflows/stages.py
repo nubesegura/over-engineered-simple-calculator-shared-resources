@@ -26,6 +26,7 @@ CRED = "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived
 ACCT = "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops."
 DEPLOY_META = "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)"
 DEV_META = "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)"
+SCAN = "Scan with the custom rules"
 
 stages = {
     "ci_iac": stage(
@@ -64,6 +65,23 @@ stages = {
             task("Set up Python 3.14", "actions/setup-python with Python 3.14.", "Setup Python"),
             task("Install PyYAML", "pip install PyYAML==6.0.3, the only dependency of the diagram page builders.", "Install test dependencies"),
             task("Run unittest discover", "python -m unittest discover -s aws/scripts/tests -v; any failing test fails the job, including a diagram page older than its sources.", "Test aws/scripts (plan guard and diagram pages)"),
+        ],
+    ),
+    "r_scan": stage(
+        "custom-rules-scan.yml",
+        "custom-rules-scan",
+        "Custom rules scan",
+        "ubuntu-latest, 15 min, rules v1.2.1 (pinned commit), no AWS access",
+        "Runs only the organization's custom Checkov controls of the target environment on aws/, with the scan tool of the private rules repository checked out at a pinned commit. No other workflow waits for this job.",
+        [
+            task("Check out this repository", "actions/checkout into the folder app, without keeping the credentials. The folder scanned is aws/ (SCAN_DIRECTORY).", "Check out this repository"),
+            task("Check out the private rules", "actions/checkout of nubesegura-checkov-custom-rules at the pinned commit RULES_COMMIT (v1.2.1) with the CHECKOV_RULES_READ_TOKEN secret (read-only token). A missing or invalid token fails here.", "Check out the rules"),
+            task("Set up Python 3.12", "actions/setup-python with Python 3.12 and the pip cache.", "Set up Python"),
+            task("Install Checkov 3.4.12", "pip install -r requirements.txt of the rules: checkov==3.4.12.", "Install Checkov"),
+            task("Resolve the environment", "Pull request: the target branch; push: the pushed branch. BRANCH_ENVIRONMENTS maps develop = dev and main = prod; any other branch would use dev with a notice.", "Resolve the environment"),
+            task("Scan the environment controls", "Checkov runs only the custom controls of the environment: dev SC-AWS-S3-001 and SC-AWS-S3-003, prod SC-AWS-S3-001 to SC-AWS-S3-004. Built-in checks do not run; a .checkov.yaml at the root of aws/ is set aside. A file Checkov cannot parse stops the scan with an error (fails closed).", SCAN),
+            task("Write the job summary", "Rules reference v1.2.1, event, deciding branch, environment, the counts PASSED, FAILED, EXCEPTED, REJECTED-SKIP and a table of the blocking and excepted results.", SCAN),
+            task("Block or pass", "Any FAILED or REJECTED-SKIP (an inline checkov:skip is rejected) without a valid exception in exceptions.yaml of the rules repository fails the job; an expired exception blocks again. No matching resource: green with zero results.", SCAN),
         ],
     ),
     "d_guard": stage(
@@ -158,6 +176,10 @@ files = {
     "ci.yml": {
         "role": "Quality gates for the Terraform side: format, team standards, module validation and the Python unit tests. It never touches AWS.",
         "triggers": ["pull request to develop or main", "called by deploy-dev.yml and deploy-prod.yml"],
+    },
+    "custom-rules-scan.yml": {
+        "role": "Runs the organization's custom Checkov rules on aws/ in one local job: it checks out the private rules repository at a pinned commit (v1.2.1) with the read token CHECKOV_RULES_READ_TOKEN and runs its scan tool. A separate workflow: no deploy waits for it; a red scan blocks a merge only if it is a required status check.",
+        "triggers": ["pull request to develop or main", "push to develop or main (no paths filter)"],
     },
     "deploy-dev.yml": {
         "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",

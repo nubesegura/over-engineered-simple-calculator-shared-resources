@@ -69,15 +69,23 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 <script>
 const DATA = {
  "title": "Shared resources: GitHub Actions pipelines",
- "subtitle": "Six workflows: CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. All of them drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
- "asOf": "2026-11-28",
- "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop)",
+ "subtitle": "Seven workflows: CI, the custom rules scan, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. The deployments drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
+ "asOf": "2026-12-02",
+ "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
  "files": {
   "ci.yml": {
    "role": "Quality gates for the Terraform side: format, team standards, module validation and the Python unit tests. It never touches AWS.",
    "triggers": [
     "pull request to develop or main",
     "called by deploy-dev.yml and deploy-prod.yml"
+   ],
+   "calls": []
+  },
+  "custom-rules-scan.yml": {
+   "role": "Runs the organization's custom Checkov rules on aws/ in one local job: it checks out the private rules repository at a pinned commit (v1.2.1) with the read token CHECKOV_RULES_READ_TOKEN and runs its scan tool. A separate workflow: no deploy waits for it; a red scan blocks a merge only if it is a required status check.",
+   "triggers": [
+    "pull request to develop or main",
+    "push to develop or main (no paths filter)"
    ],
    "calls": []
   },
@@ -264,6 +272,95 @@ const DATA = {
      ],
      "lines": [
       103
+     ]
+    }
+   ]
+  },
+  "r_scan": {
+   "file": "custom-rules-scan.yml",
+   "job": "custom-rules-scan",
+   "name": "Custom rules scan",
+   "meta": "ubuntu-latest, 15 min, rules v1.2.1 (pinned commit), no AWS access",
+   "summary": "Runs only the organization's custom Checkov controls of the target environment on aws/, with the scan tool of the private rules repository checked out at a pinned commit. No other workflow waits for this job.",
+   "tasks": [
+    {
+     "t": "Check out this repository",
+     "do": "actions/checkout into the folder app, without keeping the credentials. The folder scanned is aws/ (SCAN_DIRECTORY).",
+     "steps": [
+      "Check out this repository"
+     ],
+     "lines": [
+      31
+     ]
+    },
+    {
+     "t": "Check out the private rules",
+     "do": "actions/checkout of nubesegura-checkov-custom-rules at the pinned commit RULES_COMMIT (v1.2.1) with the CHECKOV_RULES_READ_TOKEN secret (read-only token). A missing or invalid token fails here.",
+     "steps": [
+      "Check out the rules"
+     ],
+     "lines": [
+      37
+     ]
+    },
+    {
+     "t": "Set up Python 3.12",
+     "do": "actions/setup-python with Python 3.12 and the pip cache.",
+     "steps": [
+      "Set up Python"
+     ],
+     "lines": [
+      46
+     ]
+    },
+    {
+     "t": "Install Checkov 3.4.12",
+     "do": "pip install -r requirements.txt of the rules: checkov==3.4.12.",
+     "steps": [
+      "Install Checkov"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Resolve the environment",
+     "do": "Pull request: the target branch; push: the pushed branch. BRANCH_ENVIRONMENTS maps develop = dev and main = prod; any other branch would use dev with a notice.",
+     "steps": [
+      "Resolve the environment"
+     ],
+     "lines": [
+      56
+     ]
+    },
+    {
+     "t": "Scan the environment controls",
+     "do": "Checkov runs only the custom controls of the environment: dev SC-AWS-S3-001 and SC-AWS-S3-003, prod SC-AWS-S3-001 to SC-AWS-S3-004. Built-in checks do not run; a .checkov.yaml at the root of aws/ is set aside. A file Checkov cannot parse stops the scan with an error (fails closed).",
+     "steps": [
+      "Scan with the custom rules"
+     ],
+     "lines": [
+      79
+     ]
+    },
+    {
+     "t": "Write the job summary",
+     "do": "Rules reference v1.2.1, event, deciding branch, environment, the counts PASSED, FAILED, EXCEPTED, REJECTED-SKIP and a table of the blocking and excepted results.",
+     "steps": [
+      "Scan with the custom rules"
+     ],
+     "lines": [
+      79
+     ]
+    },
+    {
+     "t": "Block or pass",
+     "do": "Any FAILED or REJECTED-SKIP (an inline checkov:skip is rejected) without a valid exception in exceptions.yaml of the rules repository fails the job; an expired exception blocks again. No matching resource: green with zero results.",
+     "steps": [
+      "Scan with the custom rules"
+     ],
+     "lines": [
+      79
      ]
     }
    ]
@@ -862,6 +959,230 @@ const DATA = {
      "outcome": "failed",
      "failAt": 2,
      "note": "pip install fails; the tests do not run."
+    }
+   ]
+  },
+  {
+   "id": "rs-pr-dev",
+   "group": "Custom rules scan",
+   "title": "Pull request to develop: dev",
+   "desc": "A pull request to develop. ci.yml runs at the same time as its own workflow; neither waits for the other. The target branch develop selects the dev controls SC-AWS-S3-001 and SC-AWS-S3-003. A push to develop (the merge) runs the same dev scan again.",
+   "result": "Green with zero results. A red scan would block the merge only if the owner makes it a required status check.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "note": "Environment dev. aws/ has no S3 bucket today, so no resource matches the controls: PASSED 0, FAILED 0 (local run of the same scan, 2026-12-02)."
+    }
+   ]
+  },
+  {
+   "id": "rs-pr-main",
+   "group": "Custom rules scan",
+   "title": "Pull request to main: prod",
+   "desc": "A pull request from develop to main. The target branch main selects the prod controls SC-AWS-S3-001 to SC-AWS-S3-004, so the prod-only controls are checked before the merge.",
+   "result": "Green with zero results.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to main",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "note": "Environment prod. aws/ has no S3 bucket today, so no resource matches the controls: PASSED 0, FAILED 0 (local run of the same scan, 2026-12-02)."
+    }
+   ]
+  },
+  {
+   "id": "rs-push-main",
+   "group": "Custom rules scan",
+   "title": "Push to main: prod controls",
+   "desc": "The merge to main (or any push to main, whatever path changed). It runs next to Deploy PROD, which does not wait for it: a red scan does not stop a deployment.",
+   "result": "Green with zero results.",
+   "trigger": {
+    "type": "push",
+    "title": "Push",
+    "ref": "main",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "note": "Environment prod. aws/ has no S3 bucket today, so no resource matches the controls: PASSED 0, FAILED 0 (local run of the same scan, 2026-12-02)."
+    }
+   ]
+  },
+  {
+   "id": "rs-fail",
+   "group": "Custom rules scan",
+   "title": "Control fails, no exception",
+   "desc": "Hypothetical: no S3 bucket exists in aws/ today; this happens if one is added without the controls. For example a bucket in a pull request to develop fails SC-AWS-S3-001 and exceptions.yaml of the rules repository has no valid entry for it (or the entry expired).",
+   "result": "Red; the summary lists the bucket under the blocking results. Fix the bucket, or request a reviewed exception in the rules repository and move RULES_COMMIT to the release that contains it.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "outcome": "failed",
+     "failAt": 7,
+     "note": "FAILED 1 without a valid exception: the job fails after writing the summary."
+    }
+   ]
+  },
+  {
+   "id": "rs-skip",
+   "group": "Custom rules scan",
+   "title": "Inline checkov:skip rejected",
+   "desc": "Hypothetical: no S3 bucket exists in aws/ today; this happens if one is added without the controls. The failing bucket carries a checkov:skip comment for the custom control.",
+   "result": "Red: the skip counts as REJECTED-SKIP and blocks like a failure. Only a central exception can accept it.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "outcome": "failed",
+     "failAt": 7,
+     "note": "REJECTED-SKIP 1: an inline skip does not pass the scan."
+    }
+   ]
+  },
+  {
+   "id": "rs-except",
+   "group": "Custom rules scan",
+   "title": "Failure with a valid exception",
+   "desc": "Hypothetical: no S3 bucket exists in aws/ today; this happens if one is added without the controls. exceptions.yaml of the pinned rules release has an unexpired entry for this repository, branch, control and bucket.",
+   "result": "Green; the summary counts the result as EXCEPTED, with the reason and the expiry date. After the expiry date the same result blocks again.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "note": "EXCEPTED 1, FAILED 0: nothing blocks."
+    }
+   ]
+  },
+  {
+   "id": "rs-token",
+   "group": "Custom rules scan",
+   "title": "Read token missing or invalid",
+   "desc": "The secret CHECKOV_RULES_READ_TOKEN is not set, has expired or cannot read the private rules repository.",
+   "result": "Red before any scan; nothing is checked. Renew the token and run the jobs again.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: missing or invalid"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The checkout of the rules repository fails: no read access."
+    }
+   ]
+  },
+  {
+   "id": "rs-parse",
+   "group": "Custom rules scan",
+   "title": "A file cannot be parsed",
+   "desc": "A file under aws/ that Checkov cannot parse, for example a broken .tf file.",
+   "result": "Red with an error, never a silent pass: an unreadable file could hide a failure. No summary table is written.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop",
+    "inputs": [
+     "SCAN_DIRECTORY = aws",
+     "rules v1.2.1 (pinned commit)",
+     "read token secret: set"
+    ],
+    "entry": "custom-rules-scan.yml"
+   },
+   "stages": [
+    {
+     "id": "scan",
+     "stage": "r_scan",
+     "lane": 0,
+     "via": "custom-rules-scan.yml",
+     "outcome": "failed",
+     "failAt": 5,
+     "note": "The scan stops with an error (fails closed)."
     }
    ]
   },
