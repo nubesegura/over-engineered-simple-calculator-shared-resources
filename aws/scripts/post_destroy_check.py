@@ -2,13 +2,16 @@
 """Read-only check that nothing of a repository is left in an environment after a destroy.
 
 1. Resource Groups Tagging API: every resource tagged repo-name=<repository> (and env-type=<env>).
-2. Kinds the tagging API does not return or that carry no tags: EventBridge Scheduler schedules, active ECS task
-   definition families, IAM roles by naming convention, secrets (also those scheduled for deletion), KMS keys
-   (also pending deletion) and log groups by naming convention.
-3. Known and expected residues are labelled, not hidden: KMS keys pending deletion, secrets scheduled for deletion.
+2. Kinds the tagging API does not return or that carry no tags: EventBridge Scheduler schedules,
+   active ECS task definition families, IAM roles by naming convention, secrets (also those
+   scheduled for deletion), KMS keys (also pending deletion) and log groups by naming convention.
+3. Known and expected residues are labelled, not hidden: KMS keys pending deletion, secrets
+   scheduled for deletion.
 
-Usage: python post_destroy_check.py --repo-name <repository> --env dev [--profile P] [--region us-east-2] [--context oecalc]
-Exit code 0 when nothing unexpected is left, 1 otherwise, 2 when a read fails. Only list and describe calls are made.
+Usage: python post_destroy_check.py --repo-name <repository> --env dev [--profile P]
+       [--region us-east-2] [--context oecalc]
+Exit code 0 when nothing unexpected is left, 1 otherwise, 2 when a read fails. Only list and
+describe calls are made.
 """
 
 from __future__ import annotations
@@ -27,12 +30,11 @@ def aws(args: list[str], profile: str | None, region: str) -> dict[str, Any]:
     cmd = ["aws", *args, "--region", region, "--output", "json"] + (
         ["--profile", profile] if profile else []
     )
-    result = subprocess.run(
-        cmd, capture_output=True, text=True, timeout=120, check=False
-    )
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
     if result.returncode != 0:
         raise RuntimeError(
-            f"aws {' '.join(args[:2])} failed: {re.sub(r'[0-9]{12}', '************', result.stderr.strip())[:200]}"
+            f"aws {' '.join(args[:2])} failed: "
+            f"{re.sub(r'[0-9]{12}', '************', result.stderr.strip())[:200]}"
         )
     return json.loads(result.stdout) if result.stdout.strip() else {}
 
@@ -41,10 +43,11 @@ _CACHE: dict[str, set[str]] = {}
 
 
 def is_stale(arn: str, profile: str | None, region: str) -> bool:
-    """True when the tagging index still lists a resource that no longer exists or is only a tombstone.
+    """True when the tagging index lists a resource that no longer exists or is only a tombstone.
 
-    The tagging API lags behind deletes; ECS keeps INACTIVE clusters, services and task definitions and
-    STOPPED tasks visible for a while; NAT gateways stay 'deleted' for about an hour. Unknown types are never stale.
+    The tagging API lags behind deletes; ECS keeps INACTIVE clusters, services and task definitions
+    and STOPPED tasks visible for a while; NAT gateways stay 'deleted' for about an hour. Unknown
+    types are never stale.
     """
     svc, rest = arn.split(":")[2], arn.split(":", 5)[5]
     try:
@@ -62,9 +65,9 @@ def is_stale(arn: str, profile: str | None, region: str) -> bool:
                 return arn not in _CACHE["active_td"]
             cluster = name.split("/")[0]
             if kind == "cluster":
-                found = aws(
-                    ["ecs", "describe-clusters", "--clusters", arn], profile, region
-                ).get("clusters", [])
+                found = aws(["ecs", "describe-clusters", "--clusters", arn], profile, region).get(
+                    "clusters", []
+                )
                 return not found or found[0]["status"] == "INACTIVE"
             if kind == "service":
                 found = aws(
@@ -138,11 +141,7 @@ def is_stale(arn: str, profile: str | None, region: str) -> bool:
                     region,
                 ).get("SecurityGroupRules")
     except RuntimeError as exc:
-        return (
-            "NotFound" in str(exc)
-            or "does not exist" in str(exc)
-            or "MISSING" in str(exc)
-        )
+        return "NotFound" in str(exc) or "does not exist" in str(exc) or "MISSING" in str(exc)
     return False
 
 
@@ -153,9 +152,7 @@ def short(arn: str) -> str:
 
 def collect(
     a: argparse.Namespace,
-) -> tuple[
-    list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[str]
-]:
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], list[tuple[str, str]], list[str]]:
     suffix = f"-{a.env}"
     left: list[tuple[str, str]] = []  # unexpected
     expected: list[tuple[str, str]] = []  # known residues
@@ -199,9 +196,7 @@ def collect(
                 raise
 
     def schedules() -> None:
-        for s in aws(["scheduler", "list-schedules"], a.profile, a.region).get(
-            "Schedules", []
-        ):
+        for s in aws(["scheduler", "list-schedules"], a.profile, a.region).get("Schedules", []):
             if a.context in s["Name"] and s["Name"].endswith(suffix):
                 left.append(("scheduler schedule", s["Name"]))
 
@@ -246,8 +241,7 @@ def collect(
                 (expected if s.get("DeletedDate") else left).append(
                     (
                         "secret",
-                        s["Name"]
-                        + (" (scheduled for deletion)" if s.get("DeletedDate") else ""),
+                        s["Name"] + (" (scheduled for deletion)" if s.get("DeletedDate") else ""),
                     )
                 )
 
@@ -339,7 +333,8 @@ def main() -> int:
     if skipped:
         print(f"\nSKIPPED (no permission, not verified): {', '.join(skipped)}")
     print(
-        "\nNot covered: Terraform state bucket objects (kept on purpose), CloudFormation artifact bucket (managed by SAM)."
+        "\nNot covered: Terraform state bucket objects (kept on purpose), "
+        "CloudFormation artifact bucket (managed by SAM)."
     )
     return 1 if left else 0
 

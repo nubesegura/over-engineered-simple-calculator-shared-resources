@@ -29,6 +29,7 @@ override.tf.json
 # Local working papers (specs and project notes): never versioned
 specs/
 ai-related-docs/
+CLAUDE.md
 
 # Editors and OS
 .vscode/

@@ -2,12 +2,14 @@
 
 Usage (from the repository root):
     python scripts/diagrams/workflows/build.py            write the page
-    python scripts/diagrams/workflows/build.py --check    exit 1 when the committed page is not what the sources give
+    python scripts/diagrams/workflows/build.py --check    exit 1 when the committed page is not
+                                                          what the sources give
     python scripts/diagrams/workflows/build.py --out FILE write the page somewhere else
 
-Before writing, the data is checked against the real .github/workflows files: every job and step named by a stage
-must exist, every YAML step must be drawn, and the scenarios must be consistent. Each task gets the YAML line numbers
-of its steps. Needs PyYAML (python3 -m pip install pyyaml when it is missing).
+Before writing, the data is checked against the real .github/workflows files: every job and step
+named by a stage must exist, every YAML step must be drawn, and the scenarios must be consistent.
+Each task gets the YAML line numbers of its steps. Needs PyYAML (python3 -m pip install pyyaml
+when it is missing).
 """
 
 from __future__ import annotations
@@ -36,7 +38,9 @@ def get(node: Any, key: str) -> Any:
     return None
 
 
-def read_workflows(repo: Path) -> tuple[dict[tuple[str, str], dict[str, int]], dict[str, list[str]]]:
+def read_workflows(
+    repo: Path,
+) -> tuple[dict[tuple[str, str], dict[str, int]], dict[str, list[str]]]:
     """real[(file, job)] = {step key: line}; calls[file] = reusable workflows called by the file."""
     real: dict[tuple[str, str], dict[str, int]] = {}
     calls: dict[str, list[str]] = {}
@@ -59,7 +63,9 @@ def read_workflows(repo: Path) -> tuple[dict[tuple[str, str], dict[str, int]], d
     return real, calls
 
 
-def check_stages(d: dict[str, Any], real: dict[tuple[str, str], dict[str, int]], err: list[str]) -> None:
+def check_stages(
+    d: dict[str, Any], real: dict[tuple[str, str], dict[str, int]], err: list[str]
+) -> None:
     covered: dict[tuple[str, str], set[str]] = {}
     for sid, s in d["stages"].items():
         key = (s["file"], s["job"])
@@ -71,7 +77,10 @@ def check_stages(d: dict[str, Any], real: dict[tuple[str, str], dict[str, int]],
         if len(s["name"]) > 28:
             err.append(f"stage {sid}: name over 28 chars")
         if len(s["tasks"]) > 9:
-            err.append(f"stage {sid}: {len(s['tasks'])} tasks; split into two stages of the same job (max 9)")
+            err.append(
+                f"stage {sid}: {len(s['tasks'])} tasks; "
+                "split into two stages of the same job (max 9)"
+            )
         for t in s["tasks"]:
             if len(t["t"]) > 34:
                 err.append(f"stage {sid}: task label over 34 chars: {t['t']}")
@@ -80,7 +89,9 @@ def check_stages(d: dict[str, Any], real: dict[tuple[str, str], dict[str, int]],
             t["lines"] = []
             for st in t["steps"]:
                 if st not in real[key]:
-                    err.append(f"stage {sid}: step '{st}' not in {key}; available: {list(real[key])}")
+                    err.append(
+                        f"stage {sid}: step '{st}' not in {key}; available: {list(real[key])}"
+                    )
                 else:
                     t["lines"].append(real[key][st])
                     covered.setdefault(key, set()).add(st)
@@ -120,7 +131,10 @@ def check_scenario(d: dict[str, Any], sc: dict[str, Any], used: set[str], err: l
         s = d["stages"][i["stage"]]
         cell = (column(by, i), i.get("lane", 0))
         if cell in cells:
-            err.append(f"scenario {n}: {i['id']} and {cells[cell]} share column {cell[0]} lane {cell[1]}; change lane")
+            err.append(
+                f"scenario {n}: {i['id']} and {cells[cell]} share column {cell[0]} "
+                f"lane {cell[1]}; change lane"
+            )
         cells[cell] = i["id"]
         jobs.setdefault((s["file"], s["job"], i.get("run", "")), []).append((cell, i["id"]))
         o = i.get("outcome", "succeeded")
@@ -132,22 +146,36 @@ def check_scenario(d: dict[str, Any], sc: dict[str, Any], used: set[str], err: l
             err.append(f"scenario {n}: {i['id']} skip index out of range")
         blocked = any(by[a].get("outcome") in OUTCOMES[1:] for a in i.get("after", []))
         if blocked and o != "skipped" and not i.get("always"):
-            err.append(f"scenario {n}: {i['id']} runs after a failed/skipped stage; set outcome skipped or always:true")
+            err.append(
+                f"scenario {n}: {i['id']} runs after a failed/skipped stage; "
+                "set outcome skipped or always:true"
+            )
     for job, lst in jobs.items():
         if len(lst) > 1:
             xs, ys = [c[0] for c, _ in lst], [c[1] for c, _ in lst]
             for c, iid in cells.items():
-                if min(xs) <= c[0] <= max(xs) and min(ys) <= c[1] <= max(ys) and iid not in [z for _, z in lst]:
-                    err.append(f"scenario {n}: {iid} sits inside the frame of job {job}; change lane")
+                if (
+                    min(xs) <= c[0] <= max(xs)
+                    and min(ys) <= c[1] <= max(ys)
+                    and iid not in [z for _, z in lst]
+                ):
+                    err.append(
+                        f"scenario {n}: {iid} sits inside the frame of job {job}; change lane"
+                    )
 
 
 def render(repo: Path) -> tuple[bytes, list[str], str]:
     """Returns the page, the list of errors and a one-line summary."""
-    d: dict[str, Any] = json.loads(json.dumps(DATA))  # a private copy: the checks add line numbers to it
+    d: dict[str, Any] = json.loads(
+        json.dumps(DATA)
+    )  # a private copy: the checks add line numbers to it
     err: list[str] = []
     real, calls = read_workflows(repo)
     if set(d["files"]) != set(calls):
-        err.append(f"files differ: data-only {set(d['files']) - set(calls)}, yaml-only {set(calls) - set(d['files'])}")
+        err.append(
+            f"files differ: data-only {set(d['files']) - set(calls)}, "
+            f"yaml-only {set(calls) - set(d['files'])}"
+        )
     for f, x in d["files"].items():
         x["calls"] = list(dict.fromkeys(calls.get(f, [])))
         if not x.get("role") or not x.get("triggers"):
@@ -175,8 +203,12 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=PAGE, help="where to write the page (default: %(default)s)")
-    parser.add_argument("--check", action="store_true", help="compare with the committed page instead of writing")
+    parser.add_argument(
+        "--out", type=Path, default=PAGE, help="where to write the page (default: %(default)s)"
+    )
+    parser.add_argument(
+        "--check", action="store_true", help="compare with the committed page instead of writing"
+    )
     args = parser.parse_args(argv)
     page, err, summary = render(REPO)
     if err:
@@ -186,7 +218,10 @@ def main(argv: list[str] | None = None) -> int:
         if PAGE.is_file() and PAGE.read_bytes() == page:
             print(f"OK {PAGE.relative_to(REPO)} is up to date ({summary})")
             return 0
-        print(f"FAIL {PAGE.relative_to(REPO)} is stale: run python scripts/diagrams/workflows/build.py")
+        print(
+            f"FAIL {PAGE.relative_to(REPO)} is stale: "
+            "run python scripts/diagrams/workflows/build.py"
+        )
         return 1
     args.out.write_bytes(page)
     print(f"OK {args.out} {summary}")

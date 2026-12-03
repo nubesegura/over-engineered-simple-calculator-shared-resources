@@ -1,4 +1,3 @@
-# ruff: noqa: E501 - page text: each sentence stays on one line so a change shows as one line in a diff
 """Stacks scene and the "Stacks and resources" table.
 
 build.py reads aws/cloudformation/template.yaml (Fn::ForEach expanded with the values of the parameter files): each
@@ -13,7 +12,10 @@ from typing import Any
 from layout import OTH, X
 
 TEMPLATE = "aws/cloudformation/template.yaml"
-PARAMETER_FILES = {"dev": "aws/cloudformation/parameters/dev-us-east-2.json", "prod": "aws/cloudformation/parameters/prod-us-east-2.json"}
+PARAMETER_FILES = {
+    "dev": "aws/cloudformation/parameters/dev-us-east-2.json",
+    "prod": "aws/cloudformation/parameters/prod-us-east-2.json",
+}
 # The template does not name its stack: the name comes from the parity report (and the local deploy script).
 STACK_NAME = "oecalc-shared-api-hostname-<env>"
 STACK_NAME_SOURCE = "aws/cloudformation/PARITY-REPORT.md"
@@ -90,25 +92,67 @@ STEPS: list[dict[str, Any]] = [
 
 # Every resource of the template, after Fn::ForEach: (plain purpose, node id where the page shows it, or "").
 RESOURCES: dict[str, tuple[str, str]] = {
-    "ApiCertificate": ("Regional certificate of api.<web domain>, validated by a CNAME in the hosted zone; every backend attaches it to its custom domain.", "c_api"),
-    "ApiCertificateArnParameter": ("Publishes the ARN of the api certificate at /oecalc/<env>/api-certificate-arn: the contract with the backends.", "c_papi"),
+    "ApiCertificate": (
+        "Regional certificate of api.<web domain>, validated by a CNAME in the hosted zone; every backend attaches it to its custom domain.",
+        "c_api",
+    ),
+    "ApiCertificateArnParameter": (
+        "Publishes the ARN of the api certificate at /oecalc/<env>/api-certificate-arn: the contract with the backends.",
+        "c_papi",
+    ),
     "AlertsTopic": ("Receives the expiry alarms of all certificates.", "a_topic"),
-    "AlertsTopicPolicy": ("Lets only CloudWatch of the same account publish to the topic and denies any publish without TLS.", "a_topic"),
-    "AlertsEmailSubscription": ("Sends the alarms by email to the support address (SUPPORT_EMAIL, a NoEcho parameter); the recipient confirms it once.", "a_sub"),
-    "ApiCertExpiry30dAlarm": ("Fires when the api certificate has 30 days or less left.", "a_alapi"),
+    "AlertsTopicPolicy": (
+        "Lets only CloudWatch of the same account publish to the topic and denies any publish without TLS.",
+        "a_topic",
+    ),
+    "AlertsEmailSubscription": (
+        "Sends the alarms by email to the support address (SUPPORT_EMAIL, a NoEcho parameter); the recipient confirms it once.",
+        "a_sub",
+    ),
+    "ApiCertExpiry30dAlarm": (
+        "Fires when the api certificate has 30 days or less left.",
+        "a_alapi",
+    ),
     "ApiCertExpiry7dAlarm": ("Fires when the api certificate has 7 days or less left.", "a_alapi"),
-    "ApiRecordSls": ("Weighted alias of api.<web domain> to the sls backend; weight API_WEIGHT_SLS.", "q_rec"),
-    "ApiRecordEcs": ("Weighted alias of api.<web domain> to the ecs backend; weight API_WEIGHT_ECS.", "q_rec"),
-    "ApiRecordEks": ("Weighted alias of api.<web domain> to the eks backend; weight API_WEIGHT_EKS.", "q_rec"),
-    "ApiRecordEc2": ("Weighted alias of api.<web domain> to the ec2 backend; weight API_WEIGHT_EC2.", "q_rec"),
-    "WsCertificate": ("Regional certificate of ws.<web domain> for the WebSocket backend.", "h_wscert"),
-    "WsCertificateArnParameter": ("Publishes the ws certificate ARN at /oecalc/<env>/ws-certificate-arn.", "c_pws"),
+    "ApiRecordSls": (
+        "Weighted alias of api.<web domain> to the sls backend; weight API_WEIGHT_SLS.",
+        "q_rec",
+    ),
+    "ApiRecordEcs": (
+        "Weighted alias of api.<web domain> to the ecs backend; weight API_WEIGHT_ECS.",
+        "q_rec",
+    ),
+    "ApiRecordEks": (
+        "Weighted alias of api.<web domain> to the eks backend; weight API_WEIGHT_EKS.",
+        "q_rec",
+    ),
+    "ApiRecordEc2": (
+        "Weighted alias of api.<web domain> to the ec2 backend; weight API_WEIGHT_EC2.",
+        "q_rec",
+    ),
+    "WsCertificate": (
+        "Regional certificate of ws.<web domain> for the WebSocket backend.",
+        "h_wscert",
+    ),
+    "WsCertificateArnParameter": (
+        "Publishes the ws certificate ARN at /oecalc/<env>/ws-certificate-arn.",
+        "c_pws",
+    ),
     "WsCertExpiry30dAlarm": ("Fires when the ws certificate has 30 days or less left.", "a_alws"),
     "WsCertExpiry7dAlarm": ("Fires when the ws certificate has 7 days or less left.", "a_alws"),
     "WsRecord": ("Simple alias of ws.<web domain> to the WebSocket backend (no weight).", "h_ws"),
-    "AiCertificate": ("Regional certificate of ai.<web domain> for the AI backend; CloudFormation only (no Terraform twin).", "h_aicert"),
-    "AiCertificateArnParameter": ("Publishes the ai certificate ARN at /oecalc/<env>/ai-certificate-arn; exists only after issuance.", "c_pai"),
+    "AiCertificate": (
+        "Regional certificate of ai.<web domain> for the AI backend; CloudFormation only (no Terraform twin).",
+        "h_aicert",
+    ),
+    "AiCertificateArnParameter": (
+        "Publishes the ai certificate ARN at /oecalc/<env>/ai-certificate-arn; exists only after issuance.",
+        "c_pai",
+    ),
     "AiCertExpiry30dAlarm": ("Fires when the ai certificate has 30 days or less left.", "a_alai"),
     "AiCertExpiry7dAlarm": ("Fires when the ai certificate has 7 days or less left.", "a_alai"),
-    "AiRecord": ("Simple alias of ai.<web domain> to the AI backend (no weight); never created while the backend publishes none.", "h_ai"),
+    "AiRecord": (
+        "Simple alias of ai.<web domain> to the AI backend (no weight); never created while the backend publishes none.",
+        "h_ai",
+    ),
 }

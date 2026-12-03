@@ -1,5 +1,14 @@
 version: 2
 updates:
+  # Dev tooling of the diagram builders, the helpers and their tests (scripts/requirements-dev.txt).
+  - package-ecosystem: pip
+    directory: /scripts
+    schedule:
+      interval: weekly
+    groups:
+      dev-tools:
+        patterns: ["*"]
+
   # Actions are pinned by commit SHA: Dependabot bumps the SHA and the version comment.
   - package-ecosystem: github-actions
     directories:

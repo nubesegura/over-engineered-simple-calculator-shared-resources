@@ -22,8 +22,8 @@ python3 scripts/diagrams/workflows/build.py --check  # exit 1 if the committed p
 ```
 
 The build fails (and writes nothing) when a stage names a job or step that does not exist, when a YAML step is not
-covered by any task, or when a scenario is inconsistent. `aws/scripts/tests/test_diagram_pages.py` runs `--check` in
-the CI job "Plan guard (unit tests)".
+covered by any task, or when a scenario is inconsistent. `scripts/tests/test_diagrams.py` runs `--check` in
+the CI job "Docs (diagram builders, lint, tests)".
 
 ## When to update
 
