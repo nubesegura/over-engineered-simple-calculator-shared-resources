@@ -77,6 +77,30 @@ c("ci-val", "Module does not validate", "A Terraform error in aws/terraform/modu
 c("ci-test", "A unit test fails", "A plan guard rule changed without its test, or a diagram page is older than its sources (a workflow, the template or a scene changed without rebuilding the page).", "Red; the other jobs still finish.", ci("ci.yml", "tst", 3, "unittest reports a failure."))
 c("ci-pip", "PyYAML cannot be installed", "pip cannot download PyYAML 6.0.3 (for example the package index is unreachable).", "Red; no unit test runs. The other jobs still finish.", ci("ci.yml", "tst", 2, "pip install fails; the tests do not run."))
 
+# ------------------------------------------------------------------------------------------------ Custom rules scan
+SCAN_IN = ["SCAN_DIRECTORY = aws", "rules v1.2.1 (pinned commit)", "read token secret: set"]
+ZERO = "aws/ has no S3 bucket today, so no resource matches the controls: PASSED 0, FAILED 0 (local run of the same scan, 2026-12-02)."
+IF_S3 = "Hypothetical: no S3 bucket exists in aws/ today; this happens if one is added without the controls."
+
+
+def rs(id: str, title: str, desc: str, res: str, ttype: str, ref: str, fail: tuple[int, str] | None = None, note: str | None = None, inputs: list[str] | None = None) -> None:
+    i: dict[str, Any] = {"id": "scan", "stage": "r_scan", "lane": 0, "via": "custom-rules-scan.yml"}
+    if fail:
+        i.update(outcome="failed", failAt=fail[0], note=fail[1])
+    elif note:
+        i["note"] = note
+    add(id, "Custom rules scan", title, desc, res, ttype, "Pull request" if ttype == "pr" else "Push", ref, inputs or SCAN_IN, "custom-rules-scan.yml", [i])
+
+
+rs("rs-pr-dev", "Pull request to develop: dev", "A pull request to develop. ci.yml runs at the same time as its own workflow; neither waits for the other. The target branch develop selects the dev controls SC-AWS-S3-001 and SC-AWS-S3-003. A push to develop (the merge) runs the same dev scan again.", "Green with zero results. A red scan would block the merge only if the owner makes it a required status check.", "pr", "to develop", note="Environment dev. " + ZERO)
+rs("rs-pr-main", "Pull request to main: prod", "A pull request from develop to main. The target branch main selects the prod controls SC-AWS-S3-001 to SC-AWS-S3-004, so the prod-only controls are checked before the merge.", "Green with zero results.", "pr", "to main", note="Environment prod. " + ZERO)
+rs("rs-push-main", "Push to main: prod controls", "The merge to main (or any push to main, whatever path changed). It runs next to Deploy PROD, which does not wait for it: a red scan does not stop a deployment.", "Green with zero results.", "push", "main", note="Environment prod. " + ZERO)
+rs("rs-fail", "Control fails, no exception", IF_S3 + " For example a bucket in a pull request to develop fails SC-AWS-S3-001 and exceptions.yaml of the rules repository has no valid entry for it (or the entry expired).", "Red; the summary lists the bucket under the blocking results. Fix the bucket, or request a reviewed exception in the rules repository and move RULES_COMMIT to the release that contains it.", "pr", "to develop", fail=(7, "FAILED 1 without a valid exception: the job fails after writing the summary."))
+rs("rs-skip", "Inline checkov:skip rejected", IF_S3 + " The failing bucket carries a checkov:skip comment for the custom control.", "Red: the skip counts as REJECTED-SKIP and blocks like a failure. Only a central exception can accept it.", "pr", "to develop", fail=(7, "REJECTED-SKIP 1: an inline skip does not pass the scan."))
+rs("rs-except", "Failure with a valid exception", IF_S3 + " exceptions.yaml of the pinned rules release has an unexpired entry for this repository, branch, control and bucket.", "Green; the summary counts the result as EXCEPTED, with the reason and the expiry date. After the expiry date the same result blocks again.", "pr", "to develop", note="EXCEPTED 1, FAILED 0: nothing blocks.")
+rs("rs-token", "Read token missing or invalid", "The secret CHECKOV_RULES_READ_TOKEN is not set, has expired or cannot read the private rules repository.", "Red before any scan; nothing is checked. Renew the token and run the jobs again.", "pr", "to develop", fail=(1, "The checkout of the rules repository fails: no read access."), inputs=["SCAN_DIRECTORY = aws", "rules v1.2.1 (pinned commit)", "read token secret: missing or invalid"])
+rs("rs-parse", "A file cannot be parsed", "A file under aws/ that Checkov cannot parse, for example a broken .tf file.", "Red with an error, never a silent pass: an unreadable file could hide a failure. No summary table is written.", "pr", "to develop", fail=(5, "The scan stops with an error (fails closed)."))
+
 # ------------------------------------------------------------------------------------------------ Deploy DEV
 LOCKCF = "IAC_TOOL = cloudformation"
 LOCKTF = "IAC_TOOL = terraform (or unset)"
@@ -281,9 +305,9 @@ dr("f-manual", "Manual run, no drift", "Run workflow by hand from any branch: it
 
 DATA: dict[str, Any] = {
     "title": "Shared resources: GitHub Actions pipelines",
-    "subtitle": "Six workflows: CI, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. All of them drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
-    "asOf": "2026-11-28",
-    "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop)",
+    "subtitle": "Seven workflows: CI, the custom rules scan, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. The deployments drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
+    "asOf": "2026-12-02",
+    "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
     "files": files,
     "stages": stages,
     "scenarios": sc,

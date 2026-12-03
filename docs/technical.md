@@ -54,6 +54,8 @@ Every workflow, job and scenario as an offline page: [workflows-flow-animation.h
 - **CI** (`ci.yml`; pull requests to `develop` and `main`, and reused by the deploys): `terraform fmt -check`,
   `terragrunt hcl fmt --check`, mandatory tags present and `repo-name` equal to the repository name, S3 backend
   present, `terraform validate` of the module.
+- **Custom rules scan** (`custom-rules-scan.yml`; pull requests and pushes to `develop` and `main`): one local
+  job checks out the private `nubesegura-checkov-custom-rules` at a pinned commit (v1.2.1) with the secret `CHECKOV_RULES_READ_TOKEN` and scans `aws/`; only the custom controls of the target environment run (`develop` = dev, `main` = prod). Separate from the deploys; it blocks a merge only as a required status check.
 - **Deploy DEV / Deploy PROD:** run CI, then the reusable `deploy.yml`. Triggered by a push to `develop` / `main` that
   changes `aws/**` or the workflows (deploy job only when the repository variable `DEPLOY_ON_PUSH` is `true`; today
   `false`, so a push runs CI only), or by hand (always deploys). `deploy.yml` validates the branch and the

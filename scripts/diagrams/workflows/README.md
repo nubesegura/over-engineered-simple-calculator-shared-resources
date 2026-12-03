@@ -1,7 +1,7 @@
 # Workflow pipeline page generator
 
 Sources of `docs/workflows-flow-animation.html`, the offline page that shows every GitHub Actions workflow of this
-repository (`ci.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `deploy.yml`, `destroy-dev.yml`, `drift-check.yml`) as
+repository (`ci.yml`, `custom-rules-scan.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `deploy.yml`, `destroy-dev.yml`, `drift-check.yml`) as
 release pipelines: jobs, steps and every scenario the YAML supports (pull request, push, manual, schedule, deploy,
 destroy, drift, failures and the `IAC_TOOL` lock).
 
