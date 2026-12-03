@@ -5,8 +5,8 @@ decide which backend answers, and the certificate expiry alarms. One Terragrunt 
 environment (`dev`, `prod`), each in its own AWS account, region `us-east-2`.
 
 Diagrams:
-- AWS components: [architecture.drawio](architecture.drawio), [architecture.png](architecture.png)
-- Layers: [layers.drawio](layers.drawio), [layers.png](layers.png) (builder: `scripts/diagrams/layers.py`)
+- AWS components: [architect_components.drawio](architect_components.drawio), [architect_components.png](architect_components.png)
+- Layers: [architect_layers.drawio](architect_layers.drawio), [architect_layers.png](architect_layers.png) (builder: `scripts/diagrams/architect_layers.py`)
 - GitHub Actions pipelines (open in a browser; works offline): [workflows-flow-animation.html](workflows-flow-animation.html)
 - Scenario animation (open in a browser; works offline): [architecture-scenarios.html](architecture-scenarios.html)
 

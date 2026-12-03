@@ -70,11 +70,11 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 const DATA = {
  "title": "Shared resources: GitHub Actions pipelines",
  "subtitle": "Seven workflows: CI, the custom rules scan, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. The deployments drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
- "asOf": "2026-12-02",
+ "asOf": "2026-12-03",
  "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
  "files": {
   "ci.yml": {
-   "role": "Quality gates for the Terraform side: format, team standards, module validation and the Python unit tests. It never touches AWS.",
+   "role": "Quality gates: Terraform format, team standards, module validation, the Python unit tests, and the docs job (lint and diagrams up to date). It never touches AWS. A newer pull request run of the same ref cancels the older one; a run called by a deploy has its own concurrency group and is never cancelled.",
    "triggers": [
     "pull request to develop or main",
     "called by deploy-dev.yml and deploy-prod.yml"
@@ -150,8 +150,8 @@ const DATA = {
       "Setup IaC Tooling"
      ],
      "lines": [
-      24,
-      27
+      33,
+      36
      ]
     },
     {
@@ -161,7 +161,7 @@ const DATA = {
       "Terraform Format"
      ],
      "lines": [
-      33
+      42
      ]
     },
     {
@@ -171,7 +171,7 @@ const DATA = {
       "Terragrunt HCL Format"
      ],
      "lines": [
-      36
+      45
      ]
     },
     {
@@ -181,7 +181,7 @@ const DATA = {
       "Validate mandatory tags in root.hcl"
      ],
      "lines": [
-      40
+      49
      ]
     },
     {
@@ -191,7 +191,7 @@ const DATA = {
       "Validate S3 remote state"
      ],
      "lines": [
-      56
+      65
      ]
     }
    ]
@@ -211,8 +211,8 @@ const DATA = {
       "Setup IaC Tooling"
      ],
      "lines": [
-      69,
-      72
+      78,
+      81
      ]
     },
     {
@@ -222,7 +222,7 @@ const DATA = {
       "Validate Modules"
      ],
      "lines": [
-      78
+      87
      ]
     }
    ]
@@ -231,8 +231,8 @@ const DATA = {
    "file": "ci.yml",
    "job": "plan-guard-tests",
    "name": "Python unit tests",
-   "meta": "ubuntu-latest, Python 3.14, PyYAML 6.0.3, no AWS access",
-   "summary": "Runs every unittest file in aws/scripts/tests: the plan guard rules, the local change set helper (skipped: that helper is git-ignored) and the check that the two diagram pages are up to date. PyYAML is installed first; if it were missing, the diagram test fails instead of skipping because CI=true.",
+   "meta": "ubuntu-latest, Python 3.14, no AWS access",
+   "summary": "Runs the tests in aws/scripts/tests with pytest: the plan guard rules and the local change set helper (skipped: that helper is git-ignored).",
    "tasks": [
     {
      "t": "Check out code",
@@ -241,7 +241,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      92
+      101
      ]
     },
     {
@@ -251,27 +251,78 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      95
+      104
      ]
     },
     {
-     "t": "Install PyYAML",
-     "do": "pip install PyYAML==6.0.3, the only dependency of the diagram page builders.",
+     "t": "Install dependencies",
+     "do": "pip installs scripts/requirements-dev.txt (pytest, ruff, PyYAML, pinned).",
      "steps": [
       "Install test dependencies"
      ],
      "lines": [
-      100
+      109
      ]
     },
     {
-     "t": "Run unittest discover",
-     "do": "python -m unittest discover -s aws/scripts/tests -v; any failing test fails the job, including a diagram page older than its sources.",
+     "t": "Run pytest",
+     "do": "python -m pytest aws/scripts/tests -v; any failing test fails the job.",
      "steps": [
-      "Test aws/scripts (plan guard and diagram pages)"
+      "Test aws/scripts (plan guard and local helper)"
      ],
      "lines": [
-      103
+      112
+     ]
+    }
+   ]
+  },
+  "ci_docs": {
+   "file": "ci.yml",
+   "job": "docs",
+   "name": "Docs",
+   "meta": "ubuntu-latest, Python 3.14, no AWS access",
+   "summary": "Lints the Python of scripts/ and aws/scripts and checks that every committed diagram is what its builder gives.",
+   "tasks": [
+    {
+     "t": "Check out, set up Python",
+     "do": "Gets the code and Python 3.14 with the pip cache.",
+     "steps": [
+      "Checkout Repository",
+      "Setup Python"
+     ],
+     "lines": [
+      119,
+      122
+     ]
+    },
+    {
+     "t": "Install dependencies",
+     "do": "pip installs scripts/requirements-dev.txt (pytest, ruff, PyYAML, pinned).",
+     "steps": [
+      "Install Dependencies"
+     ],
+     "lines": [
+      129
+     ]
+    },
+    {
+     "t": "Run ruff lint and format",
+     "do": "ruff check and ruff format --check on scripts and aws/scripts.",
+     "steps": [
+      "Ruff (lint and format)"
+     ],
+     "lines": [
+      132
+     ]
+    },
+    {
+     "t": "Check diagrams are current",
+     "do": "pytest scripts/tests runs every diagram builder with --check: the workflows page, the architecture page and docs/architect_layers.drawio must equal what the builders give.",
+     "steps": [
+      "Pytest (diagram builders --check)"
+     ],
+     "lines": [
+      137
      ]
     }
    ]
@@ -748,7 +799,7 @@ const DATA = {
    "group": "Pull requests (CI)",
    "title": "Pull request, all green",
    "desc": "A pull request to develop or main. ci.yml has no push trigger: a push to a feature branch starts nothing, and a push to develop or main starts CI only through the deploy workflows.",
-   "result": "All three gates green. Nothing is deployed.",
+   "result": "All four gates green. Nothing is deployed.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -774,6 +825,12 @@ const DATA = {
      "stage": "ci_tests",
      "lane": 2,
      "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml"
     }
    ]
   },
@@ -782,7 +839,7 @@ const DATA = {
    "group": "Pull requests (CI)",
    "title": "Unformatted Terraform",
    "desc": "A .tf file of the module is not formatted.",
-   "result": "The CI run is red; the other two jobs still finish.",
+   "result": "The CI run is red; the other three jobs still finish.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -810,6 +867,12 @@ const DATA = {
      "id": "tst",
      "stage": "ci_tests",
      "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
      "via": "ci.yml"
     }
    ]
@@ -848,6 +911,12 @@ const DATA = {
      "stage": "ci_tests",
      "lane": 2,
      "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml"
     }
    ]
   },
@@ -885,6 +954,12 @@ const DATA = {
      "stage": "ci_tests",
      "lane": 2,
      "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml"
     }
    ]
   },
@@ -892,7 +967,7 @@ const DATA = {
    "id": "ci-test",
    "group": "Pull requests (CI)",
    "title": "A unit test fails",
-   "desc": "A plan guard rule changed without its test, or a diagram page is older than its sources (a workflow, the template or a scene changed without rebuilding the page).",
+   "desc": "A plan guard rule changed without its test.",
    "result": "Red; the other jobs still finish.",
    "trigger": {
     "type": "pr",
@@ -921,16 +996,22 @@ const DATA = {
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 3,
-     "note": "unittest reports a failure."
+     "note": "pytest reports a failure."
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml"
     }
    ]
   },
   {
    "id": "ci-pip",
    "group": "Pull requests (CI)",
-   "title": "PyYAML cannot be installed",
-   "desc": "pip cannot download PyYAML 6.0.3 (for example the package index is unreachable).",
-   "result": "Red; no unit test runs. The other jobs still finish.",
+   "title": "Test tools cannot be installed",
+   "desc": "pip cannot download the pinned tools of scripts/requirements-dev.txt (for example the package index is unreachable).",
+   "result": "Red; no unit test runs. The other jobs still finish (the docs job fails the same way).",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -959,6 +1040,146 @@ const DATA = {
      "outcome": "failed",
      "failAt": 2,
      "note": "pip install fails; the tests do not run."
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-docs",
+   "group": "Pull requests (CI)",
+   "title": "A diagram is stale",
+   "desc": "A workflow, the template, a scene or the layers builder changed without rebuilding the committed diagram.",
+   "result": "Red; the error names the builder to run. The other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "A builder --check finds the committed output stale."
+    }
+   ]
+  },
+  {
+   "id": "ci-lint",
+   "group": "Pull requests (CI)",
+   "title": "Python lint fails",
+   "desc": "A file of scripts/ or aws/scripts breaks a ruff rule or is not formatted.",
+   "result": "Red; the diagrams are not checked in this run. The other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "ruff check or ruff format --check fails; the later task does not run."
+    }
+   ]
+  },
+  {
+   "id": "ci-cancel",
+   "group": "Pull requests (CI)",
+   "title": "New push to the pull request",
+   "desc": "A new commit is pushed to the pull request while its CI run is still running. The concurrency group of ci.yml is shared per ref only for direct pull request runs.",
+   "result": "The older run is cancelled; the new run checks the new commit.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
     }
    ]
   },
@@ -1221,13 +1442,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "failed",
@@ -1282,13 +1510,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -1343,13 +1578,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "note": "Branch, IaC tool, configuration and account checks pass."
@@ -1401,13 +1643,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "note": "Branch, IaC tool, configuration and account checks pass."
@@ -1459,13 +1708,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "note": "Branch, IaC tool, configuration and account checks pass."
@@ -1517,13 +1773,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "note": "Branch, IaC tool, configuration and account checks pass."
@@ -1577,13 +1840,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "note": "Branch, IaC tool, configuration and account checks pass."
@@ -1637,13 +1907,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "failed",
@@ -1698,13 +1975,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "failed",
@@ -1759,13 +2043,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "failed",
@@ -1824,13 +2115,20 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -1884,13 +2182,20 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-prod.yml",
      "outcome": "skipped",
@@ -1944,13 +2249,20 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-prod.yml",
      "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
@@ -2003,13 +2315,20 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-prod.yml",
      "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
@@ -2064,13 +2383,20 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-prod.yml",
      "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
@@ -2125,13 +2451,20 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
      "after": [
       "iac",
       "val",
-      "tst"
+      "tst",
+      "docs"
      ],
      "via": "deploy-prod.yml",
      "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",

@@ -1,0 +1,8 @@
+# Ruff configuration of the helpers called by the workflows and their tests: the rules of
+# scripts/ruff.toml (relative paths below are relative to this folder).
+extend = "../../scripts/ruff.toml"
+
+[lint.per-file-ignores]
+# The post destroy check runs the read-only AWS CLI with an argument list it builds itself and no
+# shell: S603 is a false positive there.
+"post_destroy_check.py" = ["S603"]

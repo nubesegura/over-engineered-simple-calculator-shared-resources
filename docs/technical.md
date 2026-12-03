@@ -53,9 +53,17 @@ Every workflow, job and scenario as an offline page: [workflows-flow-animation.h
 
 - **CI** (`ci.yml`; pull requests to `develop` and `main`, and reused by the deploys): `terraform fmt -check`,
   `terragrunt hcl fmt --check`, mandatory tags present and `repo-name` equal to the repository name, S3 backend
-  present, `terraform validate` of the module.
+  present, `terraform validate` of the module, the Python tests of `aws/scripts` (pytest), and the `docs` job:
+  `ruff check` and `ruff format --check` on `scripts` and `aws/scripts`, then `pytest scripts/tests`, which runs every
+  diagram builder with `--check` (a committed diagram older than its sources fails). Tools pinned in
+  `scripts/requirements-dev.txt`. A newer run of the same pull request cancels the older one; a run called by a
+  deploy is never cancelled.
 - **Custom rules scan** (`custom-rules-scan.yml`; pull requests and pushes to `develop` and `main`): one local
   job checks out the private `nubesegura-checkov-custom-rules` at a pinned commit (v1.2.1) with the secret `CHECKOV_RULES_READ_TOKEN` and scans `aws/`; only the custom controls of the target environment run (`develop` = dev, `main` = prod). Separate from the deploys; it blocks a merge only as a required status check.
+  **Known limitation:** Checkov does not expand `Fn::ForEach` of the `AWS::LanguageExtensions` transform, so the resources
+  generated inside those loops of `aws/cloudformation/template.yaml` (the certificate expiry CloudWatch alarms of the
+  `api`, `ws` and `ai` hosts) are not evaluated by the scanner. The repository defines no S3 bucket and the custom rules
+  cover only S3 today, so there is no effect today.
 - **Deploy DEV / Deploy PROD:** run CI, then the reusable `deploy.yml`. Triggered by a push to `develop` / `main` that
   changes `aws/**` or the workflows (deploy job only when the repository variable `DEPLOY_ON_PUSH` is `true`; today
   `false`, so a push runs CI only), or by hand (always deploys). `deploy.yml` validates the branch and the
@@ -66,7 +74,7 @@ Every workflow, job and scenario as an offline page: [workflows-flow-animation.h
   (actions exactly `["delete"]`) of an `aws_route53_record.api[...]` whose `set_identifier` is not kept by any other
   record of the plan: a backend that was destroyed and no longer publishes its SSM parameters. The certificate, the
   validation records, the alarms, the zone and any replacement stay protected. The retired backends are listed in the
-  job summary. The `weights_guard` precondition is unchanged. Tests: `python -m unittest discover -s aws/scripts/tests`
+  job summary. The `weights_guard` precondition is unchanged. Tests: `pytest aws/scripts/tests`
   (also a CI job).
 - A guard failure means the change needs a reviewed manual run outside the CI.
 - **Drift check DEV** (`drift-check.yml`; daily 06:17 UTC and by hand, dev only): same role, account check and

@@ -1,31 +1,37 @@
 #!/usr/bin/env python3
 """Plan guard and plan classifier for the API edge (reads `terraform show -json` output, offline).
 
-check    Owner rule (2026-10-06): a plan that deletes or replaces anything is refused, EXCEPT a pure
-         delete (actions exactly ["delete"]) of an aws_route53_record.api[...] whose set_identifier is
-         not kept by any other record of the plan. That is a backend that is no longer published.
-         One more exception (spec 002): the pure delete of the single `ws` host record (WS_RECORD_ADDRESS),
-         unless the same plan also creates or updates it.
-         One more exception (owner decision 2026-10-26, ACM-03 now 30 and 7 days): the pure delete of the
-         retired expiry alarms (thresholds 90, 60 and 15) of the api or ws certificate. The 30 and 7 day
-         alarms are never deletable.
+check    Owner rule (2026-10-06): a plan that deletes or replaces anything is refused, EXCEPT a
+         pure delete (actions exactly ["delete"]) of an aws_route53_record.api[...] whose
+         set_identifier is not kept by any other record of the plan. That is a backend that is
+         no longer published.
+         One more exception (spec 002): the pure delete of the single `ws` host record
+         (WS_RECORD_ADDRESS), unless the same plan also creates or updates it.
+         One more exception (owner decision 2026-10-26, ACM-03 now 30 and 7 days): the pure
+         delete of the retired expiry alarms (thresholds 90, 60 and 15) of the api or ws
+         certificate. The 30 and 7 day alarms are never deletable.
          Exit 0 = allowed, 1 = refused or unreadable plan. Retired backends go to stdout (markdown).
 summary  Classifies a non-empty plan for the drift check: backend retired, backend new, weights
          changed, other drift. Exit 0 on a readable plan, 1 on an unreadable one.
 """
+
 import argparse
 import json
 import sys
 
 RECORD_PREFIX = "aws_route53_record.api["
 WEIGHTS_GUARD = "terraform_data.weights_guard"
-# The one simple alias record of the WebSocket host. Keep in sync with aws/terraform/modules/api-hostname/ws.tf.
+# The one simple alias record of the WebSocket host.
+# Keep in sync with aws/terraform/modules/api-hostname/ws.tf.
 WS_RECORD_ADDRESS = "aws_route53_record.ws[0]"
 WS_LABEL = "ws"
 # Expiry alarms retired when ACM-03 went from 90/60/30/15 to 30/7 days. Keep in sync with
 # aws/terraform/modules/api-hostname (monitoring.tf, ws.tf). Only these keys may be deleted.
 ALARM_TYPE = "aws_cloudwatch_metric_alarm"
-ALARM_PREFIXES = ("aws_cloudwatch_metric_alarm.certificate_expiry[", "aws_cloudwatch_metric_alarm.ws_certificate_expiry[")
+ALARM_PREFIXES = (
+    "aws_cloudwatch_metric_alarm.certificate_expiry[",
+    "aws_cloudwatch_metric_alarm.ws_certificate_expiry[",
+)
 RETIRED_ALARM_KEYS = ("90", "60", "15")
 
 
@@ -38,7 +44,7 @@ def load_changes(path):
         with open(path, encoding="utf-8") as handle:
             plan = json.load(handle)
     except (OSError, ValueError) as exc:
-        raise PlanError(f"Could not read the saved plan as JSON: {exc}")
+        raise PlanError(f"Could not read the saved plan as JSON: {exc}") from exc
     if not isinstance(plan, dict):
         raise PlanError("The plan JSON is not an object")
     changes = plan.get("resource_changes", [])
@@ -53,7 +59,9 @@ def load_changes(path):
 
 
 def is_record(item):
-    return item.get("type") == "aws_route53_record" and str(item.get("address", "")).startswith(RECORD_PREFIX)
+    return item.get("type") == "aws_route53_record" and str(item.get("address", "")).startswith(
+        RECORD_PREFIX
+    )
 
 
 def is_ws_record(item):
@@ -74,7 +82,9 @@ def is_retired_alarm(item):
     address = str(item.get("address", ""))
     if item.get("type") != ALARM_TYPE or item["change"]["actions"] != ["delete"]:
         return False
-    return any(address in (f'{prefix}"{key}"]' for key in RETIRED_ALARM_KEYS) for prefix in ALARM_PREFIXES)
+    return any(
+        address in (f'{prefix}"{key}"]' for key in RETIRED_ALARM_KEYS) for prefix in ALARM_PREFIXES
+    )
 
 
 def set_id(item, side):
@@ -154,15 +164,18 @@ def check(path):
 
 def only_weight_changed(before, after):
     key = "weighted_routing_policy"
-    return before.get(key) != after.get(key) and \
-        {k: v for k, v in before.items() if k != key} == {k: v for k, v in after.items() if k != key}
+    return before.get(key) != after.get(key) and {k: v for k, v in before.items() if k != key} == {
+        k: v for k, v in after.items() if k != key
+    }
 
 
 def summary(path):
     changes = load_changes(path)
     retired, _, _ = classify(changes)
     alarms = set(retired_alarms(changes))
-    retired_names = [ws_host(i) for i in changes if is_ws_record(i) and i["change"]["actions"] == ["delete"]]
+    retired_names = [
+        ws_host(i) for i in changes if is_ws_record(i) and i["change"]["actions"] == ["delete"]
+    ]
     retired_names += [sid for sid in retired if sid != WS_LABEL]
     new, weights, other = [], [], []
     for item in changes:
@@ -184,24 +197,29 @@ def summary(path):
             if actions == ["create"]:
                 new.append(set_id(item, "after") or address)
                 continue
-            if actions == ["update"] and only_weight_changed(item["change"].get("before") or {},
-                                                             item["change"].get("after") or {}):
+            if actions == ["update"] and only_weight_changed(
+                item["change"].get("before") or {}, item["change"].get("after") or {}
+            ):
                 weights.append(set_id(item, "after") or address)
                 continue
         elif address == WEIGHTS_GUARD:
             continue  # its input is the sum of the weights: it follows the records
         other.append(f"{address} ({'+'.join(actions)})")
     print("### Drift classification")
-    for title, rows in (("Backend retired (records to remove)", sorted(retired_names)),
-                        ("Backend new (records to add)", sorted(new)),
-                        ("Weights changed", sorted(weights)),
-                        ("Other drift", sorted(other))):
+    for title, rows in (
+        ("Backend retired (records to remove)", sorted(retired_names)),
+        ("Backend new (records to add)", sorted(new)),
+        ("Weights changed", sorted(weights)),
+        ("Other drift", sorted(other)),
+    ):
         print(f"- **{title}:** {', '.join(rows) if rows else 'none'}")
     return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument("command", choices=["check", "summary"])
     parser.add_argument("plan_json")
     args = parser.parse_args(argv)
