@@ -12,7 +12,7 @@
 | `aws/terraform/environments/{dev,prod}/us-east-2/edge/api-hostname/terragrunt.hcl` | Includes `root.hcl` and the common unit |
 | `aws/scripts/` | `plan_guard.py`, `post_destroy_check.py`, `tests/` |
 | `aws/cloudformation/` | CloudFormation twin (`template.yaml`, parameter files, `PARITY-REPORT.md`) |
-| `.github/` | `ci.yml`, `deploy.yml` (reusable), `deploy-dev.yml`, `deploy-prod.yml`, `actions/setup-iac`, `dependabot.yml` |
+| `.github/` | `ci.yml`, `deploy.yml` (reusable), `deploy-dev.yml`, `deploy-prod.yml`, `destroy-dev.yml` (manual), `drift-check.yml` (daily, dev), `custom-rules-scan.yml`, `actions/setup-iac`, `dependabot.yml` |
 
 Versions: Terraform `~> 1.9` (CI pins 1.16.2), AWS provider `~> 6.0`, Terragrunt 1.1.5 in CI.
 
