@@ -109,7 +109,7 @@ jobs:
           cache-dependency-path: scripts/requirements-dev.txt
 
       - name: Install Dependencies
-        run: python -m pip install -r scripts/requirements-dev.txt cfn-lint==1.50.0
+        run: python -m pip install -r scripts/requirements-dev.txt cfn-lint==1.50.1
 
       # W3002 only says that a local TemplateURL needs `aws cloudformation package`, which the deploy
       # workflow runs; the packaging check below proves every local file exists.
