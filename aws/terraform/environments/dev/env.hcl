@@ -11,26 +11,22 @@ locals {
   local_secrets = try(yamldecode(file("${dirname(find_in_parent_folders("env.hcl"))}/secrets.yml")), {})
 
   # --- Web domain ---
-  # The hosted zone (GitHub environment variable ROUTE53_ZONE_ID) must live in this
-  # environment's account. The API host name is api.<web_domain_name>.
+  # The API host name is api.<web_domain_name>; its DNS records are applied by the DNS repository.
   web_domain_name = "over-engineered-simple-calculator.dev.nube-segura.com"
-  route53_zone_id = get_env("ROUTE53_ZONE_ID", try(local.local_secrets.ROUTE53_ZONE_ID, ""))
 
   # --- Alerts ---
   # Certificate expiry alarms. GitHub environment secret SUPPORT_EMAIL.
   alert_email = get_env("SUPPORT_EMAIL", try(local.local_secrets.SUPPORT_EMAIL, "alerts-dev@example.com"))
 
   # --- WebSocket host ---
-  # Certificate, SSM pointer and expiry alarms for ws.<web_domain_name>. Explicit switch, not
+  # Certificate (certificates unit), SSM pointer and expiry alarms (api-hostname unit) for ws.<web_domain_name>. Explicit switch, not
   # derived from the environment name.
   ws_host_enabled = true
 
   # --- API backends ---
   # Routing weights (0-255) of the backends behind api.<web_domain_name>, from the GitHub
-  # environment variables API_WEIGHT_<NAME>. An unset or non-numeric variable counts as 0; a
-  # backend that has not published its target gets no record; the module refuses a plan where
-  # every published backend has weight 0. To add a backend: one entry here and one variable
-  # in the deploy workflow.
+  # environment variables API_WEIGHT_<NAME>. Not read by the units: the deploy workflow turns them into
+  # the DNS contract (an unset or non-numeric variable counts as 0).
   api_backends = {
     sls = try(tonumber(get_env("API_WEIGHT_SLS", try(local.local_secrets.API_WEIGHT_SLS, "0"))), 0)
     ecs = try(tonumber(get_env("API_WEIGHT_ECS", try(local.local_secrets.API_WEIGHT_ECS, "0"))), 0)

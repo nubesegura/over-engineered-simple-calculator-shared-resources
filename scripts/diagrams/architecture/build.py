@@ -8,18 +8,21 @@ Usage (from the repository root):
                                                              what the sources give
     python scripts/diagrams/architecture/build.py --out FILE write the page somewhere else
 
-Before writing, the data is checked against the real CloudFormation template: every resource of
-aws/cloudformation/template.yaml (Fn::ForEach expanded with the parameter files) must have one row
-in stacks.py (and no row may name a resource that does not exist), every condition needs a plain
-explanation, the template must have no Export and no Fn::ImportValue, the SSM contracts drawn in
-the Stacks scene are read from the template, and the scenes must be consistent (nodes and edges of
-the scene, at most 14 nodes and 9 steps, box texts that fit, known icons, no private data). Needs
-PyYAML (python3 -m pip install pyyaml when it is missing).
+Before writing, the data is checked against the real CloudFormation templates: every resource of
+aws/cloudformation/certificates.yaml, template.yaml and the nested templates of the root
+(Fn::ForEach expanded with the parameter files) must have one row in stacks.py (and no row may
+name a resource that does not exist), every condition needs a plain explanation, no template may
+have an Export or an Fn::ImportValue, a nested output passed by the root must be drawn, the SSM
+pointers drawn in the Stacks scene are read from the templates and the registry names from
+aws/scripts/edge_inputs.py, and the scenes must be consistent (nodes and edges of the scene, at
+most 14 nodes and 9 steps, box texts that fit, known icons, no private data). Needs PyYAML
+(python3 -m pip install pyyaml when it is missing).
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import json
 import re
@@ -30,28 +33,20 @@ from typing import Any
 import yaml
 from layout import NODE, SIZE, ZONES
 from scenes import EDGES, NODES, SCENES
-from stacks import (
-    CONDITIONS,
-    OTHER,
-    PARAMETER_FILES,
-    RESOURCES,
-    STACK_DESC,
-    STACK_NAME,
-    STACK_NAME_SOURCE,
-    STACK_SLOT,
-    STEPS,
-    TEMPLATE,
-)
+from stacks import CONDITIONS, NESTED, OTHER, RESOURCES, STACKS
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PAGE = REPO / "docs" / "architecture-scenarios.html"
-AS_OF = "2026-11-28"
+AS_OF = "2026-12-08"
 SOURCES = (
-    "aws/cloudformation/ (template.yaml, parameters/, PARITY-REPORT.md), .github/workflows/*.yml, "
-    "aws/scripts/plan_guard.py, "
-    "the git-ignored .github/workflows-local/ scripts, README.md, docs/architecture.md, "
-    "docs/technical.md, docs/migrations/"
+    "aws/cloudformation/ (certificates.yaml, template.yaml, nested/, parameters/, "
+    "PARITY-REPORT.md), aws/terraform/ (modules certificates and api-hostname, units "
+    "edge/certificates and edge/api-hostname), .github/workflows/*.yml, "
+    ".github/actions/front-checks, aws/scripts/ (cert_gate, contract_publisher, "
+    "changeset_guard, edge_inputs, plan_guard, post_destroy_check), README.md, "
+    "docs/architecture.md, docs/dns-contract.md, docs/migrations/ (working tree of the spec "
+    "006 branch)"
 )
 LIMITS = {"nodes": 14, "steps": 9, "title": 18}
 PRIVACY = (
@@ -73,16 +68,17 @@ ICON_BY_TYPE = {
     "AWS::SNS::TopicPolicy": "sns-topic",
     "AWS::SNS::Subscription": "sns-email-notification",
     "AWS::CloudWatch::Alarm": "cw-alarm",
-    "AWS::Route53::RecordSet": "route-53",
+    "AWS::CloudFormation::Stack": "cfn-stack",
 }
 GROUP_BY_SERVICE = {
     "CertificateManager": "Certificate Manager",
     "SSM": "Systems Manager Parameter Store",
     "SNS": "SNS",
     "CloudWatch": "CloudWatch alarms",
-    "Route53": "Route 53",
+    "CloudFormation": "CloudFormation nested stacks",
 }
 NAME_KEYS = ("Name", "TopicName", "AlarmName")
+EDGE_INPUTS = "aws/scripts/edge_inputs.py"
 
 
 # ---------------------------------------------------------------- template
@@ -147,25 +143,82 @@ def expand(resources: dict[str, Any], params: dict[str, str], err: list[str]) ->
     return out
 
 
-def read_template(repo: Path, err: list[str]) -> tuple[dict[str, Any], dict[str, dict[str, str]]]:
-    """The parsed template (resources expanded with the dev values) and each parameter file."""
-    text = (repo / TEMPLATE).read_text(encoding="utf-8")
-    template = yaml.load(text, Loader=CfnLoader)  # noqa: S506 - CfnLoader is a SafeLoader
+def load_template(repo: Path, path: str) -> dict[str, Any]:
+    text = (repo / path).read_text(encoding="utf-8")
+    return yaml.load(text, Loader=CfnLoader)  # noqa: S506 - CfnLoader is a SafeLoader
+
+
+def param_values(repo: Path, files: dict[str, str]) -> dict[str, dict[str, str]]:
     values: dict[str, dict[str, str]] = {}
-    for env, path in PARAMETER_FILES.items():
+    for env, path in files.items():
         raw = json.loads((repo / path).read_text(encoding="utf-8"))
         values[env] = {p["ParameterKey"]: p["ParameterValue"] for p in raw}
-    defaults = {k: str(v.get("Default", "")) for k, v in template.get("Parameters", {}).items()}
-    expanded = {
-        env: expand(template["Resources"], {**defaults, **v}, err) for env, v in values.items()
-    }
-    if set(expanded["dev"]) != set(expanded["prod"]):
-        err.append(
-            "Fn::ForEach gives different resources in dev and prod: "
-            f"{sorted(set(expanded['dev']) ^ set(expanded['prod']))}"
-        )
-    template["Resources"] = expanded["dev"]
-    return template, values
+    return values
+
+
+def read_stacks(repo: Path, err: list[str]) -> list[dict[str, Any]]:
+    """Every stack of the table: the two deployed stacks and the nested stacks of the root.
+
+    Each record: key (stack id, or the logical id of a nested stack in the root), template
+    path, parsed template, resources (Fn::ForEach expanded with the dev values), dev values
+    used for the names, the
+    condition of the nested stack resource (if any) and the root record for nested stacks.
+    """
+    out: list[dict[str, Any]] = []
+    for st in STACKS:
+        template = load_template(repo, st["template"])
+        if st["name"] not in (repo / st["template"]).read_text(encoding="utf-8"):
+            err.append(
+                f"stack name {st['name']} is not in {st['template']}: update STACKS in stacks.py"
+            )
+        defaults = {k: str(v.get("Default", "")) for k, v in template.get("Parameters", {}).items()}
+        values = param_values(repo, st["params"])
+        expanded = {
+            env: expand(template.get("Resources", {}), {**defaults, **v}, err)
+            for env, v in values.items()
+        }
+        if set(expanded["dev"]) != set(expanded["prod"]):
+            err.append(
+                f"{st['template']}: Fn::ForEach gives different resources in dev and prod: "
+                f"{sorted(set(expanded['dev']) ^ set(expanded['prod']))}"
+            )
+        root = {
+            "key": st["id"],
+            "def": st,
+            "path": st["template"],
+            "template": template,
+            "resources": expanded["dev"],
+            "values": {**defaults, **values["dev"]},
+            "cond": None,
+        }
+        out.append(root)
+        for logical, body in expanded["dev"].items():
+            if body["Type"] != "AWS::CloudFormation::Stack":
+                continue
+            props = body.get("Properties", {}) or {}
+            path = str(Path(st["template"]).parent / props["TemplateURL"])
+            if not (repo / path).is_file():
+                err.append(f"{logical}: nested template {path} missing")
+                continue
+            child = load_template(repo, path)
+            literal = {
+                k: v for k, v in (props.get("Parameters") or {}).items() if isinstance(v, str)
+            }
+            cdefaults = {
+                k: str(v.get("Default", "")) for k, v in child.get("Parameters", {}).items()
+            }
+            out.append(
+                {
+                    "key": logical,
+                    "path": path,
+                    "template": child,
+                    "resources": expand(child.get("Resources", {}), {**cdefaults, **literal}, err),
+                    "values": {**cdefaults, **root["values"], **literal},
+                    "cond": body.get("Condition"),
+                    "root": root,
+                }
+            )
+    return out
 
 
 def walk_keys(x: Any, key: str) -> list[Any]:
@@ -204,9 +257,8 @@ def resource_name(props: dict[str, Any], values: dict[str, str]) -> str:
         raw = raw["Fn::Sub"]
     if not isinstance(raw, str):
         return ""
-    subs = {
-        "StrippedRegion": values["StrippedRegion"],
-        "Context": values["Context"],
+    subs = {k: values[k] for k in ("StrippedRegion", "Context", "HostLabel") if k in values}
+    subs |= {
         "EnvironmentType": "<env>",
         "WebDomainName": "<web domain>",
         "AWS::AccountId": "<account-id>",
@@ -215,195 +267,180 @@ def resource_name(props: dict[str, Any], values: dict[str, str]) -> str:
     return "" if "${" in name else name
 
 
+def registry_names(repo: Path, err: list[str]) -> list[str]:
+    """Backend names the contract builder reads under api-backends/ (aws/scripts/edge_inputs.py)."""
+    tree = ast.parse((repo / EDGE_INPUTS).read_text(encoding="utf-8"))
+    found: dict[str, list[str]] = {}
+    for item in tree.body:
+        if isinstance(item, ast.Assign) and isinstance(item.value, ast.Tuple):
+            for target in item.targets:
+                if isinstance(target, ast.Name) and target.id in (
+                    "WEIGHTED_BACKENDS",
+                    "SIMPLE_HOSTS",
+                ):
+                    found[target.id] = [ast.literal_eval(e) for e in item.value.elts]
+    if len(found) != 2:
+        err.append(f"{EDGE_INPUTS}: WEIGHTED_BACKENDS or SIMPLE_HOSTS not found; update build.py")
+    return sorted(n for v in found.values() for n in v)
+
+
 # ---------------------------------------------------------------- stacks scene and table
 def build_stacks(
-    repo: Path, template: dict[str, Any], values: dict[str, dict[str, str]], err: list[str]
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
-    """Nodes, edges and the scene of the Stacks tab, and the STACKS table."""
-    if STACK_NAME not in (repo / STACK_NAME_SOURCE).read_text(encoding="utf-8"):
-        err.append(
-            f"stack name {STACK_NAME} is not in {STACK_NAME_SOURCE}: update STACK_NAME in stacks.py"
-        )
-    exports = [
-        k for k, o in template.get("Outputs", {}).items() if isinstance(o, dict) and "Export" in o
-    ]
-    imports = walk_keys(template, "Fn::ImportValue")
-    if exports or imports:
-        err.append(
-            f"the template now has exports {exports} or imports {imports}: "
-            "draw them in the Stacks scene"
-        )
-    res: dict[str, Any] = template["Resources"]
+    repo: Path, stacks: list[dict[str, Any]], edges: dict[str, Any], err: list[str]
+) -> tuple[dict[str, list[str]], list[dict[str, Any]]]:
+    """Checks the contracts drawn in the Stacks scene and builds the STACKS table.
 
-    # SSM contracts, read from the template: parameters it writes, registry names it reads.
-    written = {}
-    for body in res.values():
-        if body["Type"] == "AWS::SSM::Parameter":
-            name = resource_name(body["Properties"], values["dev"])
-            written[name.rsplit("/", 1)[-1]] = name
-    registry = sorted(
-        k[: -len("DnsName")].lower()
-        for k in template.get("Parameters", {})
-        if k.endswith("DnsName")
-    )
-    drawn_w = [w for o in OTHER.values() for w in o["writes"]]
-    drawn_r = [r for o in OTHER.values() for r in o["reads"]]
-    if sorted(drawn_w) != sorted(written):
-        err.append(
-            f"stacks.py OTHER writes {sorted(drawn_w)} but the template writes {sorted(written)}"
-        )
-    if sorted(drawn_r) != registry:
-        err.append(
-            f"stacks.py OTHER reads {sorted(drawn_r)} "
-            f"but the template reads the registry of {registry}"
-        )
-
-    nodes: dict[str, Any] = {
-        "s_edge": {
-            **STACK_SLOT,
-            "kind": "ops",
-            "icon": "cfn-stack",
-            "title": "API edge stack",
-            "sub": "CloudFormation",
-            "badge": "CFN",
-            "bk": "info",
-            "detail": f"{STACK_NAME}\n{STACK_DESC}\nTemplate: {TEMPLATE}.",
-            "scene": "stacks",
-        }
-    }
-    edges: dict[str, Any] = {}
-    w_ids: list[str] = []
-    r_ids: list[str] = []
-    for nid, o in OTHER.items():
-        nodes[nid] = {**o["slot"], "kind": "client", "icon": o["icon"], "scene": "stacks"}
-        nodes[nid].update({k: o[k] for k in ("title", "sub", "detail")})
-        ty = o["slot"]["y"]
-        common = {
-            "kind": "event",
-            "scene": "stacks",
-            "state": "off",
-            "fromSide": "r",
-            "toSide": "l",
-        }
-        edges[f"{nid}_w"] = {
-            "from": "s_edge",
-            "to": nid,
-            **common,
-            "label": ", ".join(o["writes"]),
-            "fromAt": 0.3,
-            "toAt": 0.3,
-            "labelAt": 0.7,
-        }
-        edges[f"{nid}_r"] = {
-            "from": nid,
-            "to": "s_edge",
-            **common,
-            "fromSide": "l",
-            "toSide": "r",
-            "label": "api-backends/*",
-            "fromAt": 0.7,
-            "toAt": 0.7,
-            "labelAt": 0.06,
-        }
-        if ty != STACK_SLOT["y"]:
-            mid_w, mid_r = 520 + 20 * len(w_ids), 1020 + 20 * len(r_ids)
-            edges[f"{nid}_w"]["via"] = [[mid_w, STACK_SLOT["y"] + 17], [mid_w, ty + 17]]
-            edges[f"{nid}_r"]["via"] = [[mid_r, ty + 39], [mid_r, STACK_SLOT["y"] + 39]]
-        w_ids.append(f"{nid}_w")
-        r_ids.append(f"{nid}_r")
-
-    steps: list[dict[str, Any]] = []
-    for st in STEPS:
-        delta: dict[str, Any] = {
-            "title": st["title"],
-            "text": st["text"],
-            "edges": dict.fromkeys(w_ids + r_ids, "off"),
-        }
-        if st["edges"] in ("writes", "all"):
-            delta["edges"].update(dict.fromkeys(w_ids, "on"))
-        if st["edges"] in ("reads", "all"):
-            delta["edges"].update(dict.fromkeys(r_ids, "on"))
-        if st["edges"] == "writes":
-            delta["text"] += (
-                " Written by the template: " + ", ".join(written[k] for k in sorted(written)) + "."
+    Returns the names to write into the Stacks scene steps (fill: pointers | registry) and
+    the table.
+    """
+    for rec in stacks:
+        t = rec["template"]
+        exports = [
+            k for k, o in t.get("Outputs", {}).items() if isinstance(o, dict) and "Export" in o
+        ]
+        imports = walk_keys(t, "Fn::ImportValue")
+        if exports or imports:
+            err.append(
+                f"{rec['path']} now has exports {exports} or imports {imports}: "
+                "draw them in the Stacks scene"
             )
-            delta["flow"] = [w_ids]
-        elif st["edges"] == "reads":
-            delta["text"] += (
-                " Registry names in the template parameters: " + ", ".join(registry) + "."
-            )
-            delta["flow"] = [r_ids]
-        delta["pulse"] = ["s_edge"] + (list(OTHER) if st["edges"] == "all" else [])
-        steps.append(delta)
-    scene = {
-        "id": "stacks",
-        "tab": "10. Stacks",
-        "desc": (
-            "What is deployed: one CloudFormation stack per environment from "
-            "aws/cloudformation/template.yaml. "
-            "The dashed lines are the SSM contracts with the other repositories; "
-            "the table below lists every resource."
-        ),
-        "steps": steps,
-        "late": [],
-        "startDelta": {},
+    labels = {e.get("label") for e in edges.values() if e["scene"] == "stacks"}
+    for rec in stacks:
+        for ref in walk_keys(rec["template"], "Fn::GetAtt"):
+            if isinstance(ref, list) and len(ref) == 2 and str(ref[1]).startswith("Outputs."):
+                output = str(ref[1]).split(".", 1)[1]
+                if output not in labels:
+                    err.append(
+                        f"{rec['path']} passes the nested output {output}: "
+                        "draw it as an edge label in the Stacks scene"
+                    )
+
+    # SSM pointers written by the templates and registry names read by the contract builder.
+    written: dict[str, str] = {}
+    for rec in stacks:
+        for body in rec["resources"].values():
+            if body["Type"] == "AWS::SSM::Parameter":
+                name = resource_name(body["Properties"], rec["values"])
+                written[name.rsplit("/", 1)[-1]] = name
+    registry = registry_names(repo, err)
+    drawn_p = sorted(w for o in OTHER.values() for w in o["pointers"])
+    drawn_r = sorted(r for o in OTHER.values() for r in o["registry"])
+    if drawn_p != sorted(written):
+        err.append(f"stacks.py OTHER pointers {drawn_p} but the templates write {sorted(written)}")
+    if drawn_r != registry:
+        err.append(f"stacks.py OTHER registry {drawn_r} but {EDGE_INPUTS} reads {registry}")
+    fill = {
+        "pointers": [
+            " Written by the certificates template: "
+            + ", ".join(written[k] for k in sorted(written))
+            + "."
+        ],
+        "registry": [
+            " Names read by the contract builder ("
+            + EDGE_INPUTS
+            + "): "
+            + ", ".join(registry)
+            + "."
+        ],
     }
 
-    described = set(RESOURCES)
-    missing, extra = sorted(set(res) - described), sorted(described - set(res))
-    if missing:
-        err.append(f"stacks.py RESOURCES lacks {missing}: describe every resource of {TEMPLATE}")
-    if extra:
-        err.append(f"stacks.py RESOURCES names resources that are not in {TEMPLATE}: {extra}")
-    rows: list[dict[str, Any]] = []
-    for logical, body in res.items():
-        if logical not in RESOURCES:
-            continue
-        rtype = body["Type"]
-        desc, where = RESOURCES[logical]
-        cond = body.get("Condition")
-        if cond:
-            if cond not in CONDITIONS:
-                err.append(f"{logical}: condition {cond} has no line in stacks.py CONDITIONS")
-            else:
-                desc = f"{desc} {CONDITIONS[cond]}"
-        icon = ICON_BY_TYPE.get(rtype)
-        if not icon:
-            err.append(f"{logical}: no icon for type {rtype}; add it to ICON_BY_TYPE")
-            continue
-        service = rtype.split("::")[1]
-        row: dict[str, Any] = {
-            "group": GROUP_BY_SERVICE.get(service, service),
-            "icon": icon,
-            "logical": logical,
-            "type": rtype,
-            "desc": desc,
-        }
-        name = resource_name(body.get("Properties", {}) or {}, values["dev"])
-        if name:
-            row["name"] = name
-        if where:
-            row["node"] = where
-        rows.append(row)
-    unused = sorted(set(CONDITIONS) - {b.get("Condition") for b in res.values()})
+    table: list[dict[str, Any]] = []
+    used_conditions: set[str] = set()
+    for rec in stacks:
+        key = rec["key"]
+        described = RESOURCES.get(key, {})
+        res = rec["resources"]
+        missing, extra = sorted(set(res) - set(described)), sorted(set(described) - set(res))
+        if missing:
+            err.append(
+                f"stacks.py RESOURCES[{key}] lacks {missing}: "
+                f"describe every resource of {rec['path']}"
+            )
+        if extra:
+            err.append(
+                f"stacks.py RESOURCES[{key}] names resources that are not in {rec['path']}: {extra}"
+            )
+        rows: list[dict[str, Any]] = []
+        for logical, body in res.items():
+            if logical not in described:
+                continue
+            rtype = body["Type"]
+            desc, where = described[logical]
+            for cond in (body.get("Condition"), rec["cond"]):
+                if not cond:
+                    continue
+                used_conditions.add(cond)
+                if cond not in CONDITIONS:
+                    err.append(
+                        f"{key}.{logical}: condition {cond} has no line in stacks.py CONDITIONS"
+                    )
+                else:
+                    desc = f"{desc} {CONDITIONS[cond]}"
+            icon = ICON_BY_TYPE.get(rtype)
+            if not icon:
+                err.append(f"{key}.{logical}: no icon for type {rtype}; add it to ICON_BY_TYPE")
+                continue
+            service = rtype.split("::")[1]
+            row: dict[str, Any] = {
+                "group": GROUP_BY_SERVICE.get(service, service),
+                "icon": icon,
+                "logical": logical,
+                "type": rtype,
+                "desc": desc,
+            }
+            name = resource_name(body.get("Properties", {}) or {}, rec["values"])
+            if name:
+                row["name"] = name
+            if where:
+                row["node"] = where
+            rows.append(row)
+        order = list(dict.fromkeys(r["group"] for r in rows))
+        rows.sort(key=lambda r: order.index(r["group"]))
+        if "root" in rec:
+            if key not in NESTED:
+                err.append(f"stacks.py NESTED lacks the nested stack {key}")
+                continue
+            desc, node = NESTED[key]
+            if rec["cond"] and rec["cond"] in CONDITIONS:
+                desc = f"{desc} {CONDITIONS[rec['cond']]}"
+            entry = {
+                "id": f"stk-{key.lower()}",
+                "title": f"{key} (nested)",
+                "name": f"{rec['root']['def']['name']}-{key}-<generated>",
+                "desc": desc + " Name generated by CloudFormation.",
+                "node": node,
+            }
+        else:
+            d = rec["def"]
+            entry = {
+                "id": d["id"],
+                "title": d["title"],
+                "name": d["name"],
+                "desc": d["desc"],
+                "node": d["node"],
+            }
+        table.append(
+            {
+                "id": entry["id"],
+                "title": entry["title"],
+                "tool": "CFN",
+                "icon": "cfn-stack",
+                "name": entry["name"],
+                "desc": entry["desc"],
+                "node": entry["node"],
+                "scene": "stacks",
+                "resources": rows,
+            }
+        )
+    unused = sorted(set(CONDITIONS) - used_conditions)
     if unused:
         err.append(f"stacks.py CONDITIONS explains conditions no resource uses: {unused}")
-    order = list(dict.fromkeys(r["group"] for r in rows))
-    rows.sort(key=lambda r: order.index(r["group"]))
-    table = [
-        {
-            "id": "stk-api-edge",
-            "title": "api-hostname",
-            "tool": "CFN",
-            "icon": "cfn-stack",
-            "name": STACK_NAME,
-            "desc": STACK_DESC,
-            "node": "s_edge",
-            "scene": "stacks",
-            "resources": rows,
-        }
-    ]
-    return nodes, edges, scene, table
+    nested_extra = sorted(set(NESTED) - {r["key"] for r in stacks if "root" in r})
+    if nested_extra:
+        err.append(
+            f"stacks.py NESTED names nested stacks that the root does not have: {nested_extra}"
+        )
+    return fill, table
 
 
 # ---------------------------------------------------------------- scenes
@@ -525,11 +562,16 @@ def block(name: str, value: dict[str, Any] | list[Any]) -> str:
 
 def render(repo: Path) -> tuple[bytes, list[str], str]:
     err: list[str] = []
-    template, values = read_template(repo, err)
-    s_nodes, s_edges, s_scene, table = build_stacks(repo, template, values, err)
-    nodes = {**NODES, **s_nodes}
-    edges = {**EDGES, **s_edges}
-    scenes = [*SCENES, s_scene] if s_scene else list(SCENES)
+    stacks = read_stacks(repo, err)
+    nodes = dict(NODES)
+    edges = dict(EDGES)
+    fill, table = build_stacks(repo, stacks, edges, err)
+    scenes = json.loads(json.dumps(SCENES))  # a private copy: the fill texts are added to it
+    for sc in scenes:
+        for st in sc["steps"]:
+            key = st.pop("fill", None)
+            if key:
+                st["text"] += "".join(fill[key])
     states, page_scenes = check_and_states(nodes, edges, scenes, table, err)
 
     used_icons = {n["icon"] for n in nodes.values()} | {z["icon"] for z in ZONES if z.get("icon")}
@@ -553,15 +595,16 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
     meta = {
         "title": "Shared resources: scenarios of the API edge",
         "subtitle": (
-            "What this repository provides to the backends (host names, certificates, "
-            "weighted DNS), what it reads from "
-            "them, how it is deployed, moved and torn down. GitHub and Terraform have no official "
-            "AWS icon: generic AWS "
-            "icons are used and named in each box."
+            "What this repository provides to the backends (host names, certificates, the weights "
+            "of the DNS contract), what it reads from them, how it is deployed and torn down. "
+            "Since "
+            "spec 006 the DNS records belong to the DNS repository in the shared-services account. "
+            "GitHub and Terraform have no official AWS icon: generic AWS icons are used and named "
+            "in each box."
         ),
         "asOf": AS_OF,
         "source": SOURCES,
-        "envs": list(PARAMETER_FILES),
+        "envs": list(STACKS[0]["params"]),
         "size": SIZE,
         "node": NODE,
     }
@@ -602,7 +645,7 @@ def render(repo: Path) -> tuple[bytes, list[str], str]:
     )
     note = (
         "// Generated by scripts/diagrams/architecture/build.py "
-        "from scenes.py, stacks.py and the template.\n"
+        "from scenes.py, stacks.py and the templates.\n"
     )
     html = head + note + data + "\n" + engine[end:]
     summary = (

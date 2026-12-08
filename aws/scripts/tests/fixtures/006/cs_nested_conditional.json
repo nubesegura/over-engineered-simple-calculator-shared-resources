@@ -1,0 +1,15 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "CertExpiry7dAlarm",
+        "ResourceType": "AWS::CloudWatch::Alarm",
+        "Replacement": "Conditional"
+      }
+    }
+  ]
+}

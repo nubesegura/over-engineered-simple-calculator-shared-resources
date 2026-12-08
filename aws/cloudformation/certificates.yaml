@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Certificates stack of Over-Engineered Simple Calculator (api, ws and ai hostnames). Public ACM certificates with
+  DNS validation; the validation records are published as a DNS contract by the Certificates workflow and applied by
+  the DNS repository, never from here (no Route 53 resource, no hosted zone). Each SSM pointer is created only after
+  its certificate is ISSUED. Stack name: stk-useast2-oecalc-certificates-<env>.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment tier; always the last segment of every resource name
+    AllowedValues: [dev, qa, prod]
+
+  Context:
+    Type: String
+    Description: Functional context shared by every resource of the project (naming convention segment)
+    Default: oecalc
+    AllowedPattern: '^[a-z0-9]+$'
+    ConstraintDescription: must contain only lowercase letters and digits.
+
+  StrippedRegion:
+    Type: String
+    Description: Deployment region without hyphens, used in resource names (us-east-2 -> useast2)
+    AllowedPattern: '^[a-z]+[0-9]+$'
+    ConstraintDescription: must be the region name without hyphens, for example useast2.
+
+  WebDomainName:
+    Type: String
+    Description: Public domain name of the web page; the API hostname is api.<WebDomainName>
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+    ConstraintDescription: must be a lowercase domain name.
+
+  WsHostEnabled:
+    Type: String
+    Description: Create the ws.<web domain> certificate and its SSM pointer (true in dev, false in prod)
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+  AiHostEnabled:
+    Type: String
+    Description: Create the ai.<web domain> certificate and its SSM pointer (true in dev, false in prod)
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+  TeamOwner:
+    Type: String
+    Description: Value of the tag team-owner
+    Default: nube-segura
+
+  ProjectName:
+    Type: String
+    Description: Value of the tag project-name
+    Default: over-engineered-calculator
+
+  AppName:
+    Type: String
+    Description: Value of the tag app-name
+    Default: calc-shared
+
+  RepoName:
+    Type: String
+    Description: Value of the tag repo-name
+    Default: over-engineered-simple-calculator-shared-resources
+
+Conditions:
+  IsWsHostEnabled: !Equals [!Ref WsHostEnabled, 'true']
+  IsAiHostEnabled: !Equals [!Ref AiHostEnabled, 'true']
+
+Resources:
+  # DNS validation without DomainValidationOptions: no zone lives in this account. The certificate
+  # stays PENDING_VALIDATION until the DNS repository applies the published validation record.
+  # Deleting the stack deletes the certificates (owner decision; prod risk accepted, gap G16).
+  ApiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DomainName: !Sub 'api.${WebDomainName}'
+      ValidationMethod: DNS # Automatic renewal (ACM-01)
+      KeyAlgorithm: RSA_2048
+      Tags:
+        - Key: Name
+          Value: !Sub 'acm-${StrippedRegion}-${Context}-api-${EnvironmentType}'
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  # Contract with the backend repositories: they read the ARN from this parameter. The value is the
+  # Ref of the certificate, so the parameter exists only after the certificate is ISSUED.
+  ApiCertificateArnParameter:
+    Type: AWS::SSM::Parameter
+    Properties:
+      Name: !Sub '/${Context}/${EnvironmentType}/api-certificate-arn'
+      Description: !Sub 'ARN of the regional ACM certificate for api.${WebDomainName}'
+      Type: String
+      Tier: Standard
+      Value: !Ref ApiCertificate
+      Tags:
+        Name: !Sub 'ssmp-${StrippedRegion}-${Context}-api-certificate-arn-${EnvironmentType}'
+        team-owner: !Ref TeamOwner
+        project-name: !Ref ProjectName
+        app-name: !Ref AppName
+        repo-name: !Ref RepoName
+        env-type: !Ref EnvironmentType
+
+  WsCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: IsWsHostEnabled
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DomainName: !Sub 'ws.${WebDomainName}'
+      ValidationMethod: DNS # Automatic renewal (ACM-01)
+      KeyAlgorithm: RSA_2048
+      Tags:
+        - Key: Name
+          Value: !Sub 'acm-${StrippedRegion}-${Context}-ws-${EnvironmentType}'
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  WsCertificateArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsWsHostEnabled
+    Properties:
+      Name: !Sub '/${Context}/${EnvironmentType}/ws-certificate-arn'
+      Description: !Sub 'ARN of the regional ACM certificate for ws.${WebDomainName}'
+      Type: String
+      Tier: Standard
+      Value: !Ref WsCertificate
+      Tags:
+        Name: !Sub 'ssmp-${StrippedRegion}-${Context}-ws-certificate-arn-${EnvironmentType}'
+        team-owner: !Ref TeamOwner
+        project-name: !Ref ProjectName
+        app-name: !Ref AppName
+        repo-name: !Ref RepoName
+        env-type: !Ref EnvironmentType
+
+  # ai has no Terraform twin (deviation D1).
+  AiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: IsAiHostEnabled
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
+    Properties:
+      DomainName: !Sub 'ai.${WebDomainName}'
+      ValidationMethod: DNS # Automatic renewal (ACM-01)
+      KeyAlgorithm: RSA_2048
+      Tags:
+        - Key: Name
+          Value: !Sub 'acm-${StrippedRegion}-${Context}-ai-${EnvironmentType}'
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  AiCertificateArnParameter:
+    Type: AWS::SSM::Parameter
+    Condition: IsAiHostEnabled
+    Properties:
+      Name: !Sub '/${Context}/${EnvironmentType}/ai-certificate-arn'
+      Description: !Sub 'ARN of the regional ACM certificate for ai.${WebDomainName}'
+      Type: String
+      Tier: Standard
+      Value: !Ref AiCertificate
+      Tags:
+        Name: !Sub 'ssmp-${StrippedRegion}-${Context}-ai-certificate-arn-${EnvironmentType}'
+        team-owner: !Ref TeamOwner
+        project-name: !Ref ProjectName
+        app-name: !Ref AppName
+        repo-name: !Ref RepoName
+        env-type: !Ref EnvironmentType
+
+# No exports: consumers read the SSM pointers; the workflow locates the certificates from the stack resources.
+Outputs:
+  ApiDomainName:
+    Description: Shared API hostname
+    Value: !Sub 'api.${WebDomainName}'
+
+  WsDomainName:
+    Condition: IsWsHostEnabled
+    Description: WebSocket hostname
+    Value: !Sub 'ws.${WebDomainName}'
+
+  AiDomainName:
+    Condition: IsAiHostEnabled
+    Description: AI hostname
+    Value: !Sub 'ai.${WebDomainName}'

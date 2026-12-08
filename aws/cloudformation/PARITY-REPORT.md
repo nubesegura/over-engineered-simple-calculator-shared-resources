@@ -131,6 +131,36 @@ PROD, `drift-check.yml`, `destroy-dev.yml`) fail at the start, before any AWS ca
 organization token, or exported in the shell for offline use), in addition to the Terraform state check. No new AWS
 permission is involved.
 
+## 6a. Parity after spec 006 (DNS outputs, no Route 53)
+
+Sections 1-6 describe the pre-006 template. Since spec 006 neither path writes Route 53: both publish the DNS contract
+(validation CNAMEs and alias records, schema version 1) through `aws/scripts/contract_publisher.py`, and the DNS
+repository applies it. `aws/scripts/tests/test_parity.py` feeds one fixture through each path's input loading
+(CloudFormation parameters file plus weight variables; Terragrunt `env.hcl` values) and asserts the same records, record
+order and SHA-256 per kind with `ai` off. A CloudFormation-only fixture covers `ai`.
+
+| Aspect | CloudFormation | Terraform / Terragrunt |
+|---|---|---|
+| Units of deployment | Two stacks: `certificates.yaml` (certificates, pointers) and the root `template.yaml` with nested `nested/alerts.yaml` and `nested/monitoring.yaml` | Two units: `edge/certificates` and `edge/api-hostname` (ARNs through a dependency) |
+| Route 53 | None | None |
+| Contract inputs | Parameters file, weight variables, backend registry | `env.hcl`, weight variables, backend registry |
+
+Remaining gaps (all intended or accepted):
+
+1. **`ai` host (deviation D1, kept by owner decision 2026-12-07).** Certificate, pointer, alarms and contract record exist
+   only in CloudFormation (`AiHostEnabled`); the Terraform path has no `ai` switch and never publishes `alias-ai`.
+2. **Nested stacks.** `alerts` and `monitoring` are CloudFormation nested stacks with no Terraform equivalent by design;
+   Terraform keeps the same resources in the `api-hostname` unit.
+3. **Guards.** Root plus nested stacks against two flat units: `changeset_guard.py` and `plan_guard.py` are separate
+   tools with the same refusal rules.
+4. **Weights.** Neither the parameters files nor the real `env.hcl` hold literal weights (both read `API_WEIGHT_*` at
+   deploy time), so the parity test compares fixture values, not live ones.
+5. **HCL evaluation.** The test reads literal values from a fixture `env.hcl` with a small regex loader; it does not
+   evaluate HCL. For the real dev and prod files it only checks environment, web domain and `ws` switch against the
+   certificates parameters files.
+6. **Section 4 items 1-9** that do not concern Route 53 (registry resolution, update behavior, tags, delete protection)
+   are unchanged, and one tool per environment (section 5) still applies.
+
 ## 6. Verification
 
 | Check | Result |

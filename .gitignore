@@ -40,3 +40,6 @@ Thumbs.db
 # Python caches
 __pycache__/
 *.pyc
+
+# Coverage data (any depth)
+.coverage

@@ -1,9 +1,11 @@
 # Workflow pipeline page generator
 
 Sources of `docs/workflows-flow-animation.html`, the offline page that shows every GitHub Actions workflow of this
-repository (`ci.yml`, `custom-rules-scan.yml`, `deploy-dev.yml`, `deploy-prod.yml`, `deploy.yml`, `destroy-dev.yml`, `drift-check.yml`) as
-release pipelines: jobs, steps and every scenario the YAML supports (pull request, push, manual, schedule, deploy,
-destroy, drift, failures and the `IAC_TOOL` lock).
+repository (`ci.yml`, `custom-rules-scan.yml`, `certificates-dev.yml`, `certificates-prod.yml`, `certificates.yml`,
+`deploy-dev.yml`, `deploy-prod.yml`, `deploy.yml`, `destroy-dev.yml`, `drift-check.yml`) as release pipelines: jobs,
+steps and every scenario the YAML supports (pull request, push, manual, schedule, certificates, deploy, destroy, drift,
+failures, and the CloudFormation and Terraform branches selected by `IAC_TOOL`). The composite action
+`.github/actions/front-checks` is one YAML step; its checks are shown as tasks of that step.
 
 | File | What it holds |
 |---|---|

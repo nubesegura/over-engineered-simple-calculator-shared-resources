@@ -67,7 +67,7 @@ resource "aws_cloudwatch_metric_alarm" "certificate_expiry" {
   alarm_description   = "Certificate of ${local.api_domain_name} expires in ${each.value} days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear."
   namespace           = "AWS/CertificateManager"
   metric_name         = "DaysToExpiry"
-  dimensions          = { CertificateArn = aws_acm_certificate.api.arn }
+  dimensions          = { CertificateArn = var.api_certificate_arn }
   statistic           = "Minimum"
   period              = 86400
   evaluation_periods  = 1
@@ -76,6 +76,4 @@ resource "aws_cloudwatch_metric_alarm" "certificate_expiry" {
   treat_missing_data  = "notBreaching"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
-
-  depends_on = [aws_acm_certificate_validation.api]
 }

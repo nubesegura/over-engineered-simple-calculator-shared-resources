@@ -1,0 +1,22 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "CertExpiry30dAlarm",
+        "ResourceType": "AWS::CloudWatch::Alarm"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "CertExpiry7dAlarm",
+        "ResourceType": "AWS::CloudWatch::Alarm"
+      }
+    }
+  ]
+}

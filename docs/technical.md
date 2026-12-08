@@ -43,6 +43,7 @@ GitHub environment `dev` or `prod`:
 | Variable | `AWS_REGION` | Must equal `aws_region` in `env.hcl` |
 | Variable | `ROUTE53_ZONE_ID` | Hosted zone of the web domain, in the environment's account |
 | Variable | `API_WEIGHT_SLS`, `API_WEIGHT_ECS`, `API_WEIGHT_EKS`, `API_WEIGHT_EC2` | Weights 0-255; unset or non-numeric counts as 0; at least one must be set |
+| Variable | `ALLOW_EMPTY_ALIASES` | Optional; the exact value `true` lets the alias publish remove all alias records when the backend registry is empty. Unset (default) makes that publish fail |
 
 For local runs, an untracked `secrets.yml` next to `env.hcl` can provide the same names.
 

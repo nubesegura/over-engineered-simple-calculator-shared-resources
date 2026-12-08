@@ -1,7 +1,7 @@
 name: Deploy (reusable)
 
-# Provisions the API edge of one environment with Terragrunt (regional ACM certificate, weighted
-# Route 53 records, expiry alarms). Called by deploy-dev.yml and deploy-prod.yml; the GitHub
+# Provisions the API edge of one environment with the tool selected by the GitHub environment
+# variable IAC_TOOL (cloudformation | terraform, unset = terraform). Called by deploy-dev.yml and deploy-prod.yml; the GitHub
 # environment of the same name provides the secrets and variables and, for prod, the manual approval.
 on:
   workflow_call:
@@ -10,6 +10,16 @@ on:
         description: Target environment (dev or prod); also the GitHub environment name
         required: true
         type: string
+    secrets:
+      ROLE_ARN:
+        description: AWS role assumed through OIDC
+        required: true
+      AWS_ACCOUNT_ID:
+        description: Expected AWS account ID
+        required: true
+      SUPPORT_EMAIL:
+        description: Support contact e-mail for alarms
+        required: true
 
 permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
@@ -24,13 +34,12 @@ jobs:
     name: Deploy ${{ inputs.environment }}
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
-    # Never run two applies against the same state at once.
-    concurrency:
-      group: deploy-${{ inputs.environment }}
-      cancel-in-progress: false
+    timeout-minutes: 60
+    # Concurrency group iac-<env> is set by the callers (deploy-dev.yml, deploy-prod.yml): the same
+    # group here would deadlock the run against its own caller.
     env:
-      # Read by env.hcl. Without SUPPORT_EMAIL the certificate alerts would go to a placeholder address.
-      ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
+      ENVIRONMENT: ${{ inputs.environment }}
+      REGION: ${{ vars.AWS_REGION }}
       SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
       # Routing weights (0-255) of the backends behind api.<web domain>. An unset variable counts as 0.
       API_WEIGHT_SLS: ${{ vars.API_WEIGHT_SLS }}
@@ -43,126 +52,493 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Each environment is a different AWS account, and the branch decides which one:
-      # develop -> dev, main -> prod. A manual run from any other branch
-      # must never assume another environment's role.
-      - name: Validate branch for the environment
+      # Branch, IaC tool switch (IAC_TOOL), configuration, host rule, credentials and account check.
+      - name: Front checks
+        id: front
+        uses: ./.github/actions/front-checks
+        with:
+          environment: ${{ inputs.environment }}
+          iac-tool: ${{ vars.IAC_TOOL }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-arn: ${{ secrets.ROLE_ARN }}
+          aws-account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          support-email: ${{ secrets.SUPPORT_EMAIL }}
+          require-support-email: "true"
+          role-session-name: gha-shared-${{ inputs.environment }}-${{ github.run_id }}
+
+      # ---- CloudFormation job (IAC_TOOL cloudformation) ----
+      # Order (design S3.13, "Deploy workflow"): fail fast on the certificates -> registry and contract
+      # check -> package -> change set (nested) -> guard over root and nested -> execute -> publish last.
+      - name: Read the versioned parameters
+        id: params
+        if: steps.front.outputs.iac-tool == 'cloudformation'
         env:
-          TARGET: ${{ inputs.environment }}
+          PARAMS_FILE: aws/cloudformation/parameters/${{ inputs.environment }}-${{ vars.AWS_REGION }}.json
         run: |
-          case "$TARGET:$GITHUB_REF" in
-            dev:refs/heads/develop | prod:refs/heads/main) ;;
+          value() { jq -r --arg key "$1" '.[] | select(.ParameterKey == $key) | .ParameterValue' "$PARAMS_FILE"; }
+          if [ "$(value EnvironmentType)" != "$ENVIRONMENT" ]; then
+            echo "::error file=$PARAMS_FILE::EnvironmentType does not match the '$ENVIRONMENT' environment"
+            exit 1
+          fi
+          hosts=api
+          flags=
+          if [ "$(value WsHostEnabled)" = "true" ]; then hosts="$hosts,ws"; flags="$flags --ws"; fi
+          if [ "$(value AiHostEnabled)" = "true" ]; then hosts="$hosts,ai"; flags="$flags --ai"; fi
+          {
+            echo "stack=stk-$(value StrippedRegion)-$(value Context)-api-hostname-$ENVIRONMENT"
+            echo "stripped-region=$(value StrippedRegion)"
+            echo "context=$(value Context)"
+            echo "web-domain=$(value WebDomainName)"
+            echo "hosts=$hosts"
+            echo "flags=${flags# }"
+          } >> "$GITHUB_OUTPUT"
+
+      # Small shell functions shared by the steps below; every loop is bounded and no step uses
+      # `aws cloudformation wait`.
+      - name: Shell helpers
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        run: |
+          cat > "$RUNNER_TEMP/cfn-helpers.sh" <<'HELPERS'
+          # Prints the status of a stack, or MISSING when it does not exist.
+          stack_status() {
+            local out
+            if out=$(aws cloudformation describe-stacks --stack-name "$1" --query 'Stacks[0].StackStatus' --output text 2>&1); then
+              printf '%s\n' "$out"
+            elif [[ "$out" == *"does not exist"* ]]; then
+              echo MISSING
+            else
+              echo "::error::Cannot read the status of stack $1: $out" >&2
+              return 1
+            fi
+          }
+
+          # Polls a change set until it is built (at most 10 minutes); sets CS_STATUS and CS_REASON.
+          # $1 = change set name or ARN, $2 = stack name (not needed with an ARN).
+          wait_change_set() {
+            local i
+            local scope=()
+            [ -n "${2:-}" ] && scope=(--stack-name "$2")
+            for ((i = 0; i < 60; i++)); do
+              CS_STATUS=$(aws cloudformation describe-change-set --change-set-name "$1" "${scope[@]}" --query Status --output text) || return 1
+              case "$CS_STATUS" in
+                CREATE_COMPLETE | FAILED)
+                  CS_REASON=$(aws cloudformation describe-change-set --change-set-name "$1" "${scope[@]}" --query StatusReason --output text) || return 1
+                  return 0
+                  ;;
+              esac
+              sleep 10
+            done
+            echo "::error::The change set was not built after 10 minutes"
+            return 1
+          }
+
+          # True when the failure reason of a change set only says that nothing changes.
+          change_set_is_empty() {
+            [[ "$1" == *"didn't contain changes"* || "$1" == *"No updates are to be performed"* ]]
+          }
+
+          # Waits until the stack is gone (delete finished); at most 10 minutes.
+          wait_stack_gone() {
+            local i status
+            for ((i = 0; i < 60; i++)); do
+              status=$(stack_status "$1") || return 1
+              case "$status" in
+                MISSING) return 0 ;;
+                DELETE_IN_PROGRESS) ;;
+                *)
+                  echo "::error::Stack $1 is $status after the delete request"
+                  return 1
+                  ;;
+              esac
+              sleep 10
+            done
+            echo "::error::Stack $1 was not deleted after 10 minutes"
+            return 1
+          }
+
+          # Waits until the stack leaves every *_IN_PROGRESS status (at most $2 minutes); sets STACK_STATUS.
+          wait_stack() {
+            local deadline=$((SECONDS + $2 * 60))
+            sleep 5
+            while :; do
+              STACK_STATUS=$(stack_status "$1") || return 1
+              case "$STACK_STATUS" in *_IN_PROGRESS) ;; *) return 0 ;; esac
+              if ((SECONDS >= deadline)); then
+                echo "::error::Stack $1 is still $STACK_STATUS after $2 minutes"
+                return 1
+              fi
+              sleep 15
+            done
+          }
+          HELPERS
+
+      # Fail fast, before anything is written: every needed pointer must exist and its certificate must be
+      # ISSUED, otherwise the run stops with "run Certificates <ENV> and the DNS repository first". The ARNs
+      # are masked in the log and reach the alarms as step outputs, never from files.
+      - name: Check the certificates (fail fast)
+        id: gate
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          HOSTS: ${{ steps.params.outputs.hosts }}
+        run: |
+          {
+            echo "### Deploy ${ENVIRONMENT^^}"
+            echo "#### Certificates"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python aws/scripts/cert_gate.py check --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
+            --github-output "$GITHUB_OUTPUT" --summary-file "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+      # Reads the backend registry and builds the alias contract in memory: a registry read error or any
+      # invalid value (weights, names, zone ids, hosts) stops the run before the first write.
+      - name: Check the registry and build the contract
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          CONTEXT: ${{ steps.params.outputs.context }}
+          WEB_DOMAIN: ${{ steps.params.outputs.web-domain }}
+          FLAGS: ${{ steps.params.outputs.flags }}
+        run: |
+          path="/$CONTEXT/$ENVIRONMENT/api-backends/"
+          if ! aws ssm get-parameters-by-path --path "${path%/}" --recursive --query 'Parameters[].[Name,Value]' --output json > "$RUNNER_TEMP/registry-raw.json" 2> "$RUNNER_TEMP/registry.err"; then
+            echo "::error::Cannot read the backend registry $path; nothing was written"
+            exit 1
+          fi
+          jq 'map({(.[0]): .[1]}) | add // {}' "$RUNNER_TEMP/registry-raw.json" > "$RUNNER_TEMP/registry.json"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws, --ai)
+          python aws/scripts/contract_publisher.py build --env "$ENVIRONMENT" --web-domain "$WEB_DOMAIN" $FLAGS \
+            --registry-file "$RUNNER_TEMP/registry.json" > "$RUNNER_TEMP/contract-preview.json"
+          echo "Registry and contract checked; nothing was written"
+
+      # The baseline packaging bucket (one per account, OD5 = A). Its name is built at run time from the
+      # account secret and the pattern of docs/architecture.md; it is masked and never printed.
+      - name: Package the nested templates
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+          STRIPPED_REGION: ${{ steps.params.outputs.stripped-region }}
+        run: |
+          bucket="bckt-${STRIPPED_REGION}-baseline-cfnartifacts-org-${AWS_ACCOUNT_ID}"
+          echo "::add-mask::$bucket"
+          # The name is predictable: before anything is uploaded or read from it, prove that the bucket
+          # belongs to this account (a missing baseline bucket could be created by someone else).
+          if ! aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_ID" > /dev/null 2> "$RUNNER_TEMP/head-bucket.err"; then
+            echo "::error::The packaging bucket of the baseline does not exist in this account or is not owned by it; nothing was packaged. Owner action: check the account baseline"
+            exit 1
+          fi
+          aws cloudformation package --template-file aws/cloudformation/template.yaml \
+            --s3-bucket "$bucket" --s3-prefix "over-engineered-simple-calculator-shared-resources/$ENVIRONMENT" \
+            --output-template-file "$RUNNER_TEMP/packaged.yaml" > /dev/null
+          echo "Nested templates packaged"
+
+      # No stack -> CREATE; complete stack -> UPDATE; ROLLBACK_COMPLETE -> dev recreates, prod stops
+      # (owner action); anything else (another operation in progress, failed states) stops red.
+      - name: Choose the mode from the stack status
+        id: mode
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          status=$(stack_status "$STACK")
+          case "$status" in
+            MISSING | REVIEW_IN_PROGRESS) mode=create ;;
+            CREATE_COMPLETE | UPDATE_COMPLETE | UPDATE_ROLLBACK_COMPLETE) mode=update ;;
+            ROLLBACK_COMPLETE)
+              if [ "$ENVIRONMENT" = "dev" ]; then
+                mode=recreate
+              else
+                echo "::error::Stack $STACK is ROLLBACK_COMPLETE (the first creation was rolled back). Owner action: check that it holds no resources, delete it, then run Deploy ${ENVIRONMENT^^} again"
+                exit 1
+              fi
+              ;;
             *)
-              echo "::error::Branch $GITHUB_REF cannot deploy the '$TARGET' environment"
+              echo "::error::Stack $STACK is $status; wait for the running operation or fix the stack (owner action), then run Deploy ${ENVIRONMENT^^} again"
+              exit 1
+              ;;
+          esac
+          echo "Stack status: $status; mode: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # dev only: the stack of a rolled-back first creation holds nothing; it is deleted and created again.
+      - name: Delete the empty rolled-back stack (dev)
+        if: steps.mode.outputs.mode == 'recreate'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          aws cloudformation delete-stack --stack-name "$STACK"
+          wait_stack_gone "$STACK"
+
+      # Parameters: the versioned file plus SUPPORT_EMAIL and the certificate ARNs (never in files of the repository).
+      - name: Create the change set (nested stacks included)
+        id: changeset
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          MODE: ${{ steps.mode.outputs.mode }}
+          PARAMS_FILE: aws/cloudformation/parameters/${{ inputs.environment }}-${{ vars.AWS_REGION }}.json
+          API_CERT_ARN: ${{ steps.gate.outputs.api_certificate_arn }}
+          WS_CERT_ARN: ${{ steps.gate.outputs.ws_certificate_arn }}
+          AI_CERT_ARN: ${{ steps.gate.outputs.ai_certificate_arn }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          jq --arg email "$SUPPORT_EMAIL" --arg api "$API_CERT_ARN" --arg ws "$WS_CERT_ARN" --arg ai "$AI_CERT_ARN" \
+            '. + [{ParameterKey: "SupportEmail", ParameterValue: $email},
+                  {ParameterKey: "ApiCertificateArn", ParameterValue: $api},
+                  {ParameterKey: "WsCertificateArn", ParameterValue: $ws},
+                  {ParameterKey: "AiCertificateArn", ParameterValue: $ai}]' \
+            "$PARAMS_FILE" > "$RUNNER_TEMP/parameters.json"
+          name="gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          type=CREATE
+          if [ "$MODE" = "update" ]; then type=UPDATE; fi
+          # Stack tags: the five mandatory tags, read from mandatory_tags of root.hcl (the Terraform default_tags
+          # source), env-type from the environment. Keep in sync with the template defaults.
+          tag_value() { sed -nE "s/^[[:space:]]*\"$1\"[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" aws/terraform/environments/root.hcl | head -n 1; }
+          STACK_TAGS=()
+          for key in team-owner project-name app-name repo-name; do
+            val=$(tag_value "$key")
+            if [ -z "$val" ]; then
+              echo "::error::Mandatory tag $key not found in aws/terraform/environments/root.hcl"
+              exit 1
+            fi
+            STACK_TAGS+=("Key=$key,Value=$val")
+          done
+          STACK_TAGS+=("Key=env-type,Value=$ENVIRONMENT")
+          aws cloudformation create-change-set --stack-name "$STACK" --change-set-name "$name" --change-set-type "$type" \
+            --template-body "file://$RUNNER_TEMP/packaged.yaml" --parameters "file://$RUNNER_TEMP/parameters.json" \
+            --tags "${STACK_TAGS[@]}" \
+            --capabilities CAPABILITY_AUTO_EXPAND --include-nested-stacks > /dev/null
+          wait_change_set "$name" "$STACK"
+          empty=false
+          if [ "$CS_STATUS" = "FAILED" ]; then
+            if change_set_is_empty "$CS_REASON"; then
+              echo "The change set has no changes: nothing to execute"
+              empty=true
+            else
+              echo "::error::The change set could not be built: $CS_REASON"
+              exit 1
+            fi
+          fi
+          {
+            echo "name=$name"
+            echo "empty=$empty"
+          } >> "$GITHUB_OUTPUT"
+
+      # Nothing is executed before this guard: a Remove or a replacement in the root or in any nested
+      # change set (including a child stack that goes away) stops the run. Logic and tests:
+      # aws/scripts/changeset_guard.py.
+      - name: Refuse removals and replacements (change-set guard)
+        id: guard
+        if: steps.changeset.outputs.empty == 'false'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          aws cloudformation describe-change-set --change-set-name "$CHANGE_SET" --stack-name "$STACK" --output json > "$RUNNER_TEMP/cs-root.json"
+          # Nested change sets, level by level (the guard accepts at most 20 files).
+          nested=()
+          count=0
+          queue=$(jq -r '.Changes[]?.ResourceChange.ChangeSetId // empty' "$RUNNER_TEMP/cs-root.json")
+          while [ -n "$queue" ]; do
+            next=
+            for id in $queue; do
+              count=$((count + 1))
+              if [ "$count" -gt 20 ]; then
+                echo "::error::More than 20 nested change sets"
+                exit 1
+              fi
+              wait_change_set "$id"
+              if [ "$CS_STATUS" = "FAILED" ] && ! change_set_is_empty "$CS_REASON"; then
+                echo "::error::A nested change set could not be built: $CS_REASON"
+                exit 1
+              fi
+              aws cloudformation describe-change-set --change-set-name "$id" --output json > "$RUNNER_TEMP/cs-nested-$count.json"
+              nested+=(--nested "$RUNNER_TEMP/cs-nested-$count.json")
+              next="$next $(jq -r '.Changes[]?.ResourceChange.ChangeSetId // empty' "$RUNNER_TEMP/cs-nested-$count.json")"
+            done
+            queue=$next
+            queue=${queue# }
+          done
+          code=0
+          python aws/scripts/changeset_guard.py --mode main --root "$RUNNER_TEMP/cs-root.json" "${nested[@]}" > "$RUNNER_TEMP/guard.md" || code=$?
+          cat "$RUNNER_TEMP/guard.md"
+          # Only the table rows (logical ids and types) go to the job summary.
+          { echo "#### Change set"; grep -E '^(\||No changes)' "$RUNNER_TEMP/guard.md" || true; echo; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Delete the refused change set
+        if: failure() && steps.guard.outcome == 'failure'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+        run: aws cloudformation delete-change-set --change-set-name "$CHANGE_SET" --stack-name "$STACK" || true
+
+      # An empty change set is success (nothing to execute). The wait is a bounded loop (40 minutes).
+      - name: Execute the change set
+        if: steps.changeset.outputs.empty == 'false'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          aws cloudformation execute-change-set --stack-name "$STACK" --change-set-name "$CHANGE_SET"
+          wait_stack "$STACK" 40
+          case "$STACK_STATUS" in
+            CREATE_COMPLETE | UPDATE_COMPLETE) echo "Stack finished: $STACK_STATUS" ;;
+            *)
+              echo "::error::Stack $STACK finished as $STACK_STATUS. Failed events:"
+              # shellcheck disable=SC2016 # the backticks belong to the JMESPath literal
+              aws cloudformation describe-stack-events --stack-name "$STACK" \
+                --query 'StackEvents[?contains(ResourceStatus, `FAILED`)].[LogicalResourceId, ResourceStatusReason]' --output text | head -n 10 || true
               exit 1
               ;;
           esac
 
-      # Lock between the two IaC tools: the environment variable IAC_TOOL (terraform when unset |
-      # cloudformation) says which tool owns ${{ inputs.environment }}. Terraform runs only when it is terraform.
-      - name: Check the IaC tool of the environment
+      # Last: the weights and targets do not need the stack, so the alias records are published also when
+      # the change set was empty. Writes only changed parameters under dns-contract/ (alias kind).
+      - name: Publish the alias records
+        if: steps.front.outputs.iac-tool == 'cloudformation'
         env:
-          IAC_TOOL: ${{ vars.IAC_TOOL }}
-          TARGET: ${{ inputs.environment }}
+          WEB_DOMAIN: ${{ steps.params.outputs.web-domain }}
+          FLAGS: ${{ steps.params.outputs.flags }}
+          # Only the exact value "true" lets an empty registry remove the published alias records.
+          ALLOW_EMPTY_ALIASES: ${{ vars.ALLOW_EMPTY_ALIASES }}
         run: |
-          case "${IAC_TOOL:-terraform}" in
-            terraform) echo "IAC_TOOL: terraform" ;;
-            *)
-              echo "::error::IAC_TOOL is '$IAC_TOOL' in the '$TARGET' GitHub environment: it is not managed with Terraform. Nothing was planned or applied. Deploy with .github/workflows-local/deploy-dev.sh, or set IAC_TOOL back to terraform after destroying the stack."
-              exit 1
-              ;;
-          esac
+          echo "#### DNS contract" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws, --ai)
+          python aws/scripts/contract_publisher.py publish --kind alias --env "$ENVIRONMENT" \
+            --web-domain "$WEB_DOMAIN" $FLAGS --region "$REGION" \
+            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
 
-      - name: Validate environment configuration
-        working-directory: aws/terraform/environments/${{ inputs.environment }}
+      # ---- Terraform job (IAC_TOOL terraform or unset) ----
+      # Same order as the CloudFormation job: fail fast on the certificates -> registry and contract check ->
+      # plan -> plan guard -> apply of the same saved plan -> publish the alias records last. The certificate
+      # ARNs reach the unit through its terragrunt dependency on the certificates unit (never from files).
+      - name: Read the Terraform configuration
+        id: tfconf
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments
         env:
           TARGET: ${{ inputs.environment }}
           AWS_REGION: ${{ vars.AWS_REGION }}
-          ROLE_ARN_SET: ${{ secrets.ROLE_ARN != '' }}
-          AWS_ACCOUNT_ID_SET: ${{ secrets.AWS_ACCOUNT_ID != '' }}
-          SUPPORT_EMAIL_SET: ${{ secrets.SUPPORT_EMAIL != '' }}
         run: |
-          missing=0
-          for name in AWS_REGION ROUTE53_ZONE_ID; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Variable '$name' is not set in the '$TARGET' GitHub environment"
-              missing=1
-            fi
-          done
-          for secret in ROLE_ARN AWS_ACCOUNT_ID SUPPORT_EMAIL; do
-            flag="${secret}_SET"
-            if [ "${!flag}" != "true" ]; then
-              echo "::error::Secret '$secret' is not set in the '$TARGET' GitHub environment"
-              missing=1
-            fi
-          done
-          # At least one backend weight must be set (the module refuses all-zero weights).
-          if [ -z "$API_WEIGHT_SLS$API_WEIGHT_ECS$API_WEIGHT_EKS$API_WEIGHT_EC2" ]; then
-            echo "::error::Set at least one of the variables API_WEIGHT_SLS, API_WEIGHT_ECS, API_WEIGHT_EKS or API_WEIGHT_EC2 in the '$TARGET' GitHub environment"
-            missing=1
-          fi
-          [ "$missing" -eq 0 ] || exit 1
           # The provider region comes from env.hcl: the credentials must target the same one.
-          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" env.hcl; then
+          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" "$TARGET/env.hcl"; then
             echo "::error file=aws/terraform/environments/$TARGET/env.hcl::AWS_REGION ($AWS_REGION) does not match aws_region in env.hcl"
             exit 1
           fi
-
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: ${{ secrets.ROLE_ARN }}
-          role-session-name: gha-shared-${{ inputs.environment }}-${{ github.run_id }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Verify target AWS account
-        env:
-          EXPECTED_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
-        run: |
-          ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-          if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
-            echo "::error::Credentials point to account $ACTUAL_ACCOUNT, expected $EXPECTED_ACCOUNT"
+          web_domain=$(sed -nE 's/^\s*web_domain_name\s*=\s*"([^"]+)".*/\1/p' "$TARGET/env.hcl")
+          context=$(sed -nE 's/^\s*context\s*=\s*"([^"]+)".*/\1/p' root.hcl)
+          if [ -z "$web_domain" ] || [ -z "$context" ]; then
+            echo "::error::web_domain_name (env.hcl) or context (root.hcl) was not found"
             exit 1
           fi
+          hosts=api
+          flags=
+          if grep -qE '^\s*ws_host_enabled\s*=\s*true' "$TARGET/env.hcl"; then hosts="$hosts,ws"; flags="--ws"; fi
+          {
+            echo "web-domain=$web_domain"
+            echo "context=$context"
+            echo "hosts=$hosts"
+            echo "flags=$flags"
+          } >> "$GITHUB_OUTPUT"
+
+      # Fail fast, before anything is written: every needed pointer must exist and its certificate must be
+      # ISSUED, otherwise the run stops with "run Certificates <ENV> and the DNS repository first".
+      - name: Check the certificates (fail fast, Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          HOSTS: ${{ steps.tfconf.outputs.hosts }}
+        run: |
+          {
+            echo "### Deploy ${ENVIRONMENT^^}"
+            echo "#### Certificates"
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 aws/scripts/cert_gate.py check --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+
+      # A registry read error or any invalid value (weights, names, zone ids, hosts) stops the run before the first write.
+      - name: Check the registry and build the contract (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          CONTEXT: ${{ steps.tfconf.outputs.context }}
+          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
+          FLAGS: ${{ steps.tfconf.outputs.flags }}
+        run: |
+          path="/$CONTEXT/$ENVIRONMENT/api-backends/"
+          if ! aws ssm get-parameters-by-path --path "${path%/}" --recursive --query 'Parameters[].[Name,Value]' --output json > "$RUNNER_TEMP/registry-raw.json" 2> "$RUNNER_TEMP/registry.err"; then
+            echo "::error::Cannot read the backend registry $path; nothing was written"
+            exit 1
+          fi
+          jq 'map({(.[0]): .[1]}) | add // {}' "$RUNNER_TEMP/registry-raw.json" > "$RUNNER_TEMP/registry.json"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
+          python3 aws/scripts/contract_publisher.py build --env "$ENVIRONMENT" --web-domain "$WEB_DOMAIN" $FLAGS \
+            --registry-file "$RUNNER_TEMP/registry.json" > "$RUNNER_TEMP/contract-preview.json"
+          echo "Registry and contract checked; nothing was written"
 
       - name: Setup IaC Tooling
+        if: steps.front.outputs.iac-tool == 'terraform'
         uses: ./.github/actions/setup-iac
         with:
           terraform-version: ${{ env.TERRAFORM_VERSION }}
           terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
 
       # The plan is saved and the SAME file is applied: what the guard checks is what runs, also when
-      # the prod approval makes the job wait. One unit today; loop over the units if more are added.
+      # the prod approval makes the job wait. One unit; the certificates unit is applied by Certificates <ENV>.
       - name: Terragrunt Plan
+        if: steps.front.outputs.iac-tool == 'terraform'
         working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
         run: terragrunt plan -out=tfplan
 
-      # Owner rule (2026-10-06): this repository owns the certificate and the DNS of the API. A plan
-      # that deletes or replaces anything (a replacement is delete + create) is refused, with one
-      # exception: a pure delete of a weighted record (aws_route53_record.api) of a backend that is no
-      # longer in the plan, i.e. a backend that was destroyed and no longer publishes its SSM registry
-      # parameters. Anything else needs a reviewed manual run. Logic and tests: aws/scripts/plan_guard.py.
+      # Owner rule (2026-10-06): a plan that deletes or replaces anything (a replacement is delete + create)
+      # is refused with no exception; deletes are reviewed manual runs. Logic and tests: aws/scripts/plan_guard.py.
       - name: Refuse destroys and replacements
+        if: steps.front.outputs.iac-tool == 'terraform'
         working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
         run: |
           set -o pipefail
           terragrunt show -json tfplan > "$RUNNER_TEMP/plan.json"
           python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan.json" | tee "$RUNNER_TEMP/guard.md"
-          # Retired backends and expiry alarms (if any) are shown in the job summary.
-          grep -q '^### Retired' "$RUNNER_TEMP/guard.md" && cat "$RUNNER_TEMP/guard.md" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Terragrunt Apply
+        if: steps.front.outputs.iac-tool == 'terraform'
         working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
         run: terragrunt apply tfplan
 
+      # Last: the weights and targets do not need the unit, so the alias records are published also when
+      # the plan was empty. Writes only changed parameters under dns-contract/ (alias kind).
+      - name: Publish the alias records (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
+          FLAGS: ${{ steps.tfconf.outputs.flags }}
+          # Only the exact value "true" lets an empty registry remove the published alias records.
+          ALLOW_EMPTY_ALIASES: ${{ vars.ALLOW_EMPTY_ALIASES }}
+        run: |
+          echo "#### DNS contract" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
+          python3 aws/scripts/contract_publisher.py publish --kind alias --env "$ENVIRONMENT" \
+            --web-domain "$WEB_DOMAIN" $FLAGS --region "$REGION" \
+            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
+
       - name: Summary of the API edge
+        if: steps.front.outputs.iac-tool == 'terraform'
         working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
         env:
           TARGET: ${{ inputs.environment }}
         run: |
           {
-            echo "### API edge ($TARGET)"
+            echo "#### API edge ($TARGET)"
             echo "Host name: $(terragrunt output -raw api_domain_name)"
-            echo "Weights of the published backends:"
-            terragrunt output -json active_backends | jq -r 'to_entries[] | "- \(.key): \(.value)"'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the DNS contract
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dns-contract-${{ inputs.environment }}
+          path: ${{ runner.temp }}/dns-contract.json
+          if-no-files-found: ignore
+          retention-days: 30
