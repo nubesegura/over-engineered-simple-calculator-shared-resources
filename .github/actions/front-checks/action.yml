@@ -1,0 +1,179 @@
+name: Front checks
+description: >-
+  Checks shared by the deploy, drift-check, destroy and certificates workflows, in this order:
+  branch, IaC tool switch, configuration, Python, host subdomain rule, AWS credentials (OIDC,
+  3600-second session) and account check. Nothing is written to AWS here. The caller checks out
+  the repository first and passes secrets and variables as inputs (composite actions cannot read
+  the secrets or vars contexts).
+
+inputs:
+  environment:
+    description: Target environment (dev or prod)
+    required: true
+  ref:
+    description: Git ref that runs (develop for dev, main for prod); defaults to the ref of the run
+    required: false
+    default: ${{ github.ref }}
+  iac-tool:
+    description: Value of the GitHub environment variable IAC_TOOL (cloudformation, terraform or empty = terraform)
+    required: false
+    default: ""
+  aws-region:
+    description: Value of the variable AWS_REGION
+    required: true
+  role-arn:
+    description: Value of the secret ROLE_ARN
+    required: true
+  aws-account-id:
+    description: Value of the secret AWS_ACCOUNT_ID, compared with the account of the credentials before any write
+    required: true
+  support-email:
+    description: Value of the secret SUPPORT_EMAIL (checked only when require-support-email is true)
+    required: false
+    default: ""
+  require-support-email:
+    description: "true when the workflow needs SUPPORT_EMAIL (alarm notifications)"
+    required: false
+    default: "false"
+  role-session-name:
+    description: Session name of the assumed role
+    required: true
+  python-version:
+    description: Python version; the same one the CI jobs use
+    required: false
+    default: "3.14"
+
+outputs:
+  iac-tool:
+    description: Resolved tool of the environment, cloudformation or terraform
+    value: ${{ steps.tool.outputs.tool }}
+
+runs:
+  using: composite
+  steps:
+    # Each environment is a different AWS account and the branch decides which one:
+    # develop -> dev, main -> prod. A run from any other branch never assumes a role.
+    - name: Check the branch for the environment
+      shell: bash
+      env:
+        TARGET: ${{ inputs.environment }}
+        REF: ${{ inputs.ref }}
+      run: |
+        case "$TARGET:$REF" in
+          dev:refs/heads/develop | prod:refs/heads/main) ;;
+          *)
+            echo "::error::Branch $REF cannot run against the '$TARGET' environment (develop -> dev, main -> prod)"
+            exit 1
+            ;;
+        esac
+
+    # IAC_TOOL: cloudformation runs the CloudFormation steps; terraform or unset runs the Terraform ones.
+    - name: Resolve the IaC tool
+      id: tool
+      shell: bash
+      env:
+        IAC_TOOL: ${{ inputs.iac-tool }}
+        TARGET: ${{ inputs.environment }}
+      run: |
+        case "${IAC_TOOL:-terraform}" in
+          cloudformation | terraform) echo "tool=${IAC_TOOL:-terraform}" >> "$GITHUB_OUTPUT" ;;
+          *)
+            echo "::error::IAC_TOOL in the '$TARGET' GitHub environment must be cloudformation, terraform or unset"
+            exit 1
+            ;;
+        esac
+        echo "IaC tool of $TARGET: ${IAC_TOOL:-terraform}"
+
+    - name: Check the configuration
+      shell: bash
+      env:
+        TARGET: ${{ inputs.environment }}
+        AWS_REGION_VALUE: ${{ inputs.aws-region }}
+        ROLE_ARN_SET: ${{ inputs.role-arn != '' }}
+        AWS_ACCOUNT_ID_SET: ${{ inputs.aws-account-id != '' }}
+        SUPPORT_EMAIL_SET: ${{ inputs.support-email != '' }}
+        REQUIRE_EMAIL: ${{ inputs.require-support-email }}
+      run: |
+        missing=0
+        if [ -z "$AWS_REGION_VALUE" ]; then
+          echo "::error::Variable 'AWS_REGION' is not set in the '$TARGET' GitHub environment"
+          missing=1
+        fi
+        for secret in ROLE_ARN AWS_ACCOUNT_ID; do
+          flag="${secret}_SET"
+          if [ "${!flag}" != "true" ]; then
+            echo "::error::Secret '$secret' is not set in the '$TARGET' GitHub environment"
+            missing=1
+          fi
+        done
+        if [ "$REQUIRE_EMAIL" = "true" ] && [ "$SUPPORT_EMAIL_SET" != "true" ]; then
+          echo "::error::Secret 'SUPPORT_EMAIL' is not set in the '$TARGET' GitHub environment"
+          missing=1
+        fi
+        [ "$missing" -eq 0 ] || exit 1
+        # The versioned parameters file carries the region in its name: the credentials must target it.
+        if [ ! -f "aws/cloudformation/parameters/${TARGET}-${AWS_REGION_VALUE}.json" ]; then
+          echo "::error::AWS_REGION ($AWS_REGION_VALUE) has no aws/cloudformation/parameters/${TARGET}-<region>.json file"
+          exit 1
+        fi
+
+    - name: Setup Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    # The host rule lives in aws/scripts/edge_inputs.py (check_hosts); the web domain comes from the
+    # versioned parameters file, the hosts from its switches. Stops before credentials exist.
+    - name: Check that the hosts are subdomains of the web domain
+      shell: bash
+      env:
+        TARGET: ${{ inputs.environment }}
+        PARAMS_FILE: aws/cloudformation/parameters/${{ inputs.environment }}-${{ inputs.aws-region }}.json
+      run: |
+        python - <<'PY'
+        import json
+        import os
+        import sys
+
+        sys.path.insert(0, os.path.join(os.environ["GITHUB_WORKSPACE"], "aws", "scripts"))
+        import edge_inputs
+
+        with open(os.environ["PARAMS_FILE"], encoding="utf-8") as handle:
+            params = {p["ParameterKey"]: p["ParameterValue"] for p in json.load(handle)}
+        domain = params.get("WebDomainName", "")
+        hosts = ["api"]
+        if params.get("WsHostEnabled") == "true":
+            hosts.append("ws")
+        if params.get("AiHostEnabled") == "true":
+            hosts.append("ai")
+        try:
+            edge_inputs.check_environment(os.environ["TARGET"])
+            edge_inputs.check_hosts(domain, [f"{label}.{domain}" for label in hosts])
+        except edge_inputs.InputError as error:
+            print(f"::error::{error}")
+            sys.exit(1)
+        print("Hosts checked: " + ", ".join(hosts))
+        PY
+
+    - name: Configure AWS Credentials
+      uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+      with:
+        role-to-assume: ${{ inputs.role-arn }}
+        role-session-name: ${{ inputs.role-session-name }}
+        role-duration-seconds: 3600
+        aws-region: ${{ inputs.aws-region }}
+
+    # Before any write: the credentials must belong to the account of this environment. Neither
+    # account id is printed.
+    - name: Verify target AWS account
+      shell: bash
+      env:
+        EXPECTED_ACCOUNT: ${{ inputs.aws-account-id }}
+        TARGET: ${{ inputs.environment }}
+      run: |
+        ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+        echo "::add-mask::$ACTUAL_ACCOUNT"
+        if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
+          echo "::error::The credentials do not point to the AWS account configured for the '$TARGET' GitHub environment"
+          exit 1
+        fi

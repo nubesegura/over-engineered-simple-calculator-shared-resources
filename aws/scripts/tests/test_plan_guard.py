@@ -63,214 +63,87 @@ class PlanGuardTest(unittest.TestCase):
     def plan(self, *changes):
         return {"resource_changes": list(changes)}
 
-    def test_nothing_to_delete_passes(self):
+    def test_first_deployment_with_only_creates_passes(self):
         code, out = self.run_cmd(
             "check",
             self.plan(
-                rec("eks", ["update"]),
-                rec("ecs", ["no-op"]),
-                other("aws_acm_certificate.api", "aws_acm_certificate", ["no-op"]),
+                other("aws_acm_certificate.api", "aws_acm_certificate", ["create"]),
+                other("aws_ssm_parameter.api_certificate_arn", "aws_ssm_parameter", ["create"]),
+                rec("eks", ["create"]),
             ),
         )
         self.assertEqual(code, 0)
         self.assertIn("No delete", out)
 
+    def test_updates_and_no_ops_pass(self):
+        code, _ = self.run_cmd(
+            "check",
+            self.plan(
+                rec("eks", ["update"]),
+                other("aws_acm_certificate.api", "aws_acm_certificate", ["no-op"]),
+                other("data.aws_x.y", "aws_x", ["read"]),
+            ),
+        )
+        self.assertEqual(code, 0)
+
     def test_empty_plan_passes(self):
         self.assertEqual(self.run_cmd("check", {})[0], 0)
 
-    def test_retire_unpublished_backend_passes(self):
-        code, out = self.run_cmd("check", self.plan(rec("sls", ["delete"]), rec("eks", ["no-op"])))
-        self.assertEqual(code, 0)
-        self.assertIn("- sls:", out)
+    def test_certificate_delete_or_replacement_fails_naming_it(self):
+        for actions in (["delete"], ["create", "delete"], ["delete", "create"]):
+            code, out = self.run_cmd(
+                "check",
+                self.plan(other("aws_acm_certificate.api", "aws_acm_certificate", actions)),
+            )
+            self.assertEqual(code, 1, actions)
+            self.assertIn("certificates: aws_acm_certificate.api", out)
 
-    def test_certificate_delete_fails(self):
+    def test_pointer_delete_fails_naming_it(self):
         code, out = self.run_cmd(
-            "check", self.plan(other("aws_acm_certificate.api", "aws_acm_certificate", ["delete"]))
-        )
-        self.assertEqual(code, 1)
-        self.assertIn("aws_acm_certificate.api", out)
-
-    def test_certificate_replacement_fails_even_with_retire(self):
-        code, _ = self.run_cmd(
             "check",
             self.plan(
-                rec("sls", ["delete"]),
-                other("aws_acm_certificate.api", "aws_acm_certificate", ["create", "delete"]),
+                other("aws_ssm_parameter.ws_certificate_arn[0]", "aws_ssm_parameter", ["delete"])
             ),
         )
         self.assertEqual(code, 1)
+        self.assertIn("pointers: aws_ssm_parameter.ws_certificate_arn[0]", out)
 
-    def test_validation_record_delete_fails(self):
-        code, _ = self.run_cmd(
-            "check",
-            self.plan(
-                other('aws_route53_record.validation["x"]', "aws_route53_record", ["delete"])
-            ),
-        )
-        self.assertEqual(code, 1)
-
-    def test_record_replacement_fails(self):
-        for actions in (["delete", "create"], ["create", "delete"]):
-            self.assertEqual(self.run_cmd("check", self.plan(rec("eks", actions)))[0], 1)
-
-    def test_delete_of_record_still_in_plan_fails(self):
-        # the same set_identifier is kept by another address
-        code, _ = self.run_cmd(
-            "check", self.plan(rec("eks", ["delete"]), rec("eks-new", ["update"], after_sid="eks"))
-        )
-        self.assertEqual(code, 1)
-
-    def test_retire_ws_only_passes(self):
-        code, out = self.run_cmd("check", self.plan(ws_rec(["delete"]), rec("eks", ["no-op"])))
-        self.assertEqual(code, 0)
-        self.assertIn("- ws:", out)
-
-    def test_retire_ws_with_certificate_delete_fails(self):
-        code, _ = self.run_cmd(
-            "check",
-            self.plan(
-                ws_rec(["delete"]),
-                other("aws_acm_certificate.ws[0]", "aws_acm_certificate", ["delete"]),
-            ),
-        )
-        self.assertEqual(code, 1)
-
-    def test_retire_api_record_still_passes(self):
-        self.assertEqual(
-            self.run_cmd("check", self.plan(rec("sls", ["delete"]), ws_rec(["no-op"])))[0], 0
-        )
-
-    def test_ws_record_replacement_fails(self):
-        for actions in (["delete", "create"], ["create", "delete"]):
-            self.assertEqual(self.run_cmd("check", self.plan(ws_rec(actions)))[0], 1)
-
-    def test_ws_delete_also_updated_in_plan_fails(self):
-        code, _ = self.run_cmd("check", self.plan(ws_rec(["delete"]), ws_rec(["update"])))
-        self.assertEqual(code, 1)
-
-    def test_ws_parameter_alarm_and_validation_delete_fail(self):
-        for addr, rtype in (
-            ("aws_ssm_parameter.ws_certificate_arn[0]", "aws_ssm_parameter"),
-            (
-                'aws_cloudwatch_metric_alarm.ws_certificate_expiry["30"]',
-                "aws_cloudwatch_metric_alarm",
-            ),
-            ("aws_acm_certificate_validation.ws[0]", "aws_acm_certificate_validation"),
+    def test_former_record_exceptions_now_fail(self):
+        for item in (
+            rec("sls", ["delete"]),
+            ws_rec(["delete"]),
+            rec("eks", ["delete", "create"]),
+            ws_rec(["create", "delete"]),
         ):
-            self.assertEqual(
-                self.run_cmd(
-                    "check", self.plan(ws_rec(["delete"]), other(addr, rtype, ["delete"]))
-                )[0],
-                1,
-            )
+            self.assertEqual(self.run_cmd("check", self.plan(item))[0], 1, item["address"])
 
-    def test_retired_expiry_alarms_pass(self):
-        alarms = [
-            other(
-                f'aws_cloudwatch_metric_alarm.{name}["{days}"]',
-                "aws_cloudwatch_metric_alarm",
-                ["delete"],
-            )
-            for name in ("certificate_expiry", "ws_certificate_expiry")
-            for days in ("90", "60", "15")
-        ]
-        code, out = self.run_cmd(
-            "check",
-            self.plan(
-                *alarms,
-                other(
-                    'aws_cloudwatch_metric_alarm.certificate_expiry["30"]',
-                    "aws_cloudwatch_metric_alarm",
-                    ["update"],
-                ),
-            ),
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("### Retired expiry alarms", out)
-        self.assertIn('certificate_expiry["60"]', out)
-
-    def test_kept_expiry_alarm_delete_fails(self):
-        for days in ("30", "7"):
-            for name in ("certificate_expiry", "ws_certificate_expiry"):
+    def test_former_retired_alarm_exception_now_fails(self):
+        for name in ("certificate_expiry", "ws_certificate_expiry"):
+            for days in ("90", "60", "15", "30", "7"):
                 alarm = other(
                     f'aws_cloudwatch_metric_alarm.{name}["{days}"]',
                     "aws_cloudwatch_metric_alarm",
                     ["delete"],
                 )
-                self.assertEqual(self.run_cmd("check", self.plan(alarm))[0], 1)
+                self.assertEqual(self.run_cmd("check", self.plan(alarm))[0], 1, (name, days))
 
-    def test_retired_alarm_replacement_or_other_alarm_fails(self):
-        replaced = other(
-            'aws_cloudwatch_metric_alarm.certificate_expiry["90"]',
-            "aws_cloudwatch_metric_alarm",
-            ["delete", "create"],
-        )
-        self.assertEqual(self.run_cmd("check", self.plan(replaced))[0], 1)
-        stranger = other(
-            'aws_cloudwatch_metric_alarm.other["90"]', "aws_cloudwatch_metric_alarm", ["delete"]
-        )
-        self.assertEqual(self.run_cmd("check", self.plan(stranger))[0], 1)
-
-    def test_retired_alarm_with_certificate_delete_fails(self):
-        code, _ = self.run_cmd(
+    def test_refusal_lists_every_offender_and_hides_nothing_else(self):
+        code, out = self.run_cmd(
             "check",
             self.plan(
-                other(
-                    'aws_cloudwatch_metric_alarm.certificate_expiry["90"]',
-                    "aws_cloudwatch_metric_alarm",
-                    ["delete"],
-                ),
                 other("aws_acm_certificate.api", "aws_acm_certificate", ["delete"]),
+                other("aws_sns_topic.alerts", "aws_sns_topic", ["delete", "create"]),
+                rec("eks", ["update"]),
             ),
         )
         self.assertEqual(code, 1)
-
-    def test_summary_ignores_retired_alarms(self):
-        code, out = self.run_cmd(
-            "summary",
-            self.plan(
-                other(
-                    'aws_cloudwatch_metric_alarm.certificate_expiry["90"]',
-                    "aws_cloudwatch_metric_alarm",
-                    ["delete"],
-                )
-            ),
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("Other drift:** none", out)
-
-    def test_summary_classifies_ws(self):
-        code, out = self.run_cmd("summary", self.plan(ws_rec(["create"])))
-        self.assertEqual(code, 0)
-        self.assertIn("Backend new (records to add):** ws.example.test", out)
-        self.assertIn("Other drift:** none", out)
-        code, out = self.run_cmd("summary", self.plan(ws_rec(["delete"])))
-        self.assertIn("Backend retired (records to remove):** ws.example.test", out)
-        self.assertIn("Other drift:** none", out)
+        self.assertIn("aws_sns_topic.alerts", out)
+        self.assertNotIn("eks", out)
 
     def test_malformed_json_fails(self):
         self.assertEqual(self.run_cmd("check", "{not json")[0], 1)
         self.assertEqual(self.run_cmd("check", "[]")[0], 1)
         self.assertEqual(self.run_cmd("check", {"resource_changes": [{"address": "x"}]})[0], 1)
-
-    def test_summary_classifies(self):
-        weight_change = rec("ecs", ["update"])
-        weight_change["change"]["after"]["weighted_routing_policy"] = [{"weight": 5}]
-        code, out = self.run_cmd(
-            "summary",
-            self.plan(
-                rec("sls", ["delete"]),
-                rec("ec2", ["create"]),
-                weight_change,
-                other("terraform_data.weights_guard", "terraform_data", ["update"]),
-                other("aws_sns_topic.x", "aws_sns_topic", ["update"]),
-            ),
-        )
-        self.assertEqual(code, 0)
-        self.assertIn("Backend retired (records to remove):** sls", out)
-        self.assertIn("Backend new (records to add):** ec2", out)
-        self.assertIn("Weights changed:** ecs", out)
-        self.assertIn("aws_sns_topic.x (update)", out)
 
 
 if __name__ == "__main__":

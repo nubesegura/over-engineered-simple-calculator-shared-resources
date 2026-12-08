@@ -1,158 +1,159 @@
-"""Stacks scene and the "Stacks and resources" table.
+"""The "Stacks and resources" table and the contracts drawn in the Stacks scene.
 
-build.py reads aws/cloudformation/template.yaml (Fn::ForEach expanded with the values of the parameter files): each
-resource must have exactly one entry in RESOURCES (its plain purpose and the node where the page shows it), every
-condition used by a resource needs a line in CONDITIONS, and the SSM contracts drawn in the Stacks scene are read from
-the template (the SSM parameters it writes, the registry names of its parameters), not from this file. The template has
-no Export and no Fn::ImportValue; build.py fails if one appears, so it gets drawn.
+build.py reads the two CloudFormation templates of aws/cloudformation (certificates.yaml and the root template.yaml)
+and the nested templates the root stack points to (its AWS::CloudFormation::Stack resources). Each resource must have
+exactly one entry in RESOURCES under its stack (its plain purpose and the node where the page shows it), every
+condition used by a resource needs a line in CONDITIONS, the SSM pointers drawn in the Stacks scene are read from the
+certificates template and the registry names from aws/scripts/edge_inputs.py, not from this file. No template may
+have an Export or an Fn::ImportValue (build.py fails if one appears, so it gets drawn); the nested output that the
+root passes between its children must be drawn as an edge of the Stacks scene.
 """
 
 from typing import Any
 
-from layout import OTH, X
+# The two stacks deployed per environment. The stack name is written in the Description of each template.
+STACKS: list[dict[str, Any]] = [
+    {
+        "id": "stk-certificates",
+        "title": "certificates",
+        "template": "aws/cloudformation/certificates.yaml",
+        "params": {
+            "dev": "aws/cloudformation/parameters/certificates-dev-us-east-2.json",
+            "prod": "aws/cloudformation/parameters/certificates-prod-us-east-2.json",
+        },
+        "name": "stk-useast2-oecalc-certificates-<env>",
+        "node": "s_cert",
+        "desc": "Deployed by the workflow Certificates <ENV>. The api certificate and its SSM pointer; ws and ai too in dev. Each pointer exists only after its certificate is ISSUED. No Route 53 resource: the validation records go to the DNS contract.",
+    },
+    {
+        "id": "stk-api-hostname",
+        "title": "api-hostname (root)",
+        "template": "aws/cloudformation/template.yaml",
+        "params": {
+            "dev": "aws/cloudformation/parameters/dev-us-east-2.json",
+            "prod": "aws/cloudformation/parameters/prod-us-east-2.json",
+        },
+        "name": "stk-useast2-oecalc-api-hostname-<env>",
+        "node": "s_root",
+        "desc": "Deployed by the workflow Deploy <ENV> after the certificates are issued. Only nested stacks: the alerts stack and one monitoring stack per host. The nested templates are packaged to the baseline bucket of the account.",
+    },
+]
 
-TEMPLATE = "aws/cloudformation/template.yaml"
-PARAMETER_FILES = {
-    "dev": "aws/cloudformation/parameters/dev-us-east-2.json",
-    "prod": "aws/cloudformation/parameters/prod-us-east-2.json",
+# Nested stacks of the root (logical id in template.yaml): purpose and node.
+NESTED: dict[str, tuple[str, str]] = {
+    "AlertsStack": (
+        "Nested stack from nested/alerts.yaml: the alerts topic, its policy and the email subscription. Its output AlertsTopicArn goes to the monitoring stacks.",
+        "s_alerts",
+    ),
+    "ApiMonitoringStack": (
+        "Nested stack from nested/monitoring.yaml for the api certificate: its two expiry alarms.",
+        "s_mon",
+    ),
+    "WsMonitoringStack": (
+        "Nested stack from nested/monitoring.yaml for the ws certificate.",
+        "s_mon",
+    ),
+    "AiMonitoringStack": (
+        "Nested stack from nested/monitoring.yaml for the ai certificate.",
+        "s_mon",
+    ),
 }
-# The template does not name its stack: the name comes from the parity report (and the local deploy script).
-STACK_NAME = "oecalc-shared-api-hostname-<env>"
-STACK_NAME_SOURCE = "aws/cloudformation/PARITY-REPORT.md"
-STACK_SLOT = X(240, 340)
-STACK_DESC = "The whole API edge in one stack: the api, ws and ai certificates and their SSM parameters, the weighted api records and the ws and ai records, the alerts topic and six expiry alarms. ws and ai exist in dev only. Same names as the Terraform twin, so only one tool may own an environment."
 
-# Plain text appended to the purpose of every resource that has a Condition.
+# Plain text appended to the purpose of every resource whose resource (or parent nested stack) has a Condition.
 CONDITIONS: dict[str, str] = {
     "IsWsHostEnabled": "Only when WsHostEnabled is true: dev yes, prod no.",
     "IsAiHostEnabled": "Only when AiHostEnabled is true: dev yes, prod no.",
-    "IsSlsActive": "Only while the sls backend publishes both registry values.",
-    "IsEcsActive": "Only while the ecs backend publishes both registry values.",
-    "IsEksActive": "Only while the eks backend publishes both registry values.",
-    "IsEc2Active": "Only while the ec2 backend publishes both registry values.",
-    "IsWsRecordEnabled": "Only in dev (WsHostEnabled) and while the WebSocket backend publishes both registry values.",
-    "IsAiRecordEnabled": "Only in dev (AiHostEnabled) and while the AI backend publishes two real values (not empty, not none).",
 }
 
-# Consumers of the contracts (grey zone). "writes": SSM parameter names of the template they read;
-# "reads": registry names (from the <Name>DnsName parameters of the template) they publish.
+# Consumers of the pointers and publishers of the backend registry (grey zone of the Stacks scene).
+# "pointers": SSM parameter names written by the certificates template that they read;
+# "registry": names under /oecalc/<env>/api-backends/ that they publish (checked against aws/scripts/edge_inputs.py).
 OTHER: dict[str, dict[str, Any]] = {
     "s_api": {
-        "slot": OTH(120),
+        "y": 84,
         "icon": "generic-application-light",
         "title": "API backends",
         "sub": "sls, ecs, eks, ec2",
-        "detail": "Backend repositories of api.<web domain>. They read the api certificate ARN and publish their target. No official icon: generic AWS application icon.",
-        "writes": ["api-certificate-arn"],
-        "reads": ["sls", "ecs", "eks", "ec2"],
+        "detail": "Backend repositories of api.<web domain>. They read the api certificate ARN and publish their target in the registry. No official icon: generic AWS application icon.",
+        "pointers": ["api-certificate-arn"],
+        "registry": ["sls", "ecs", "eks", "ec2"],
     },
     "s_ws": {
-        "slot": OTH(340),
+        "y": 214,
         "icon": "api-gateway",
         "title": "WebSocket backend",
         "sub": "other repository",
         "detail": "WebSocket repository: reads the ws certificate ARN, publishes its API Gateway domain.",
-        "writes": ["ws-certificate-arn"],
-        "reads": ["ws"],
+        "pointers": ["ws-certificate-arn"],
+        "registry": ["ws"],
     },
     "s_ai": {
-        "slot": OTH(560),
+        "y": 344,
         "icon": "api-gateway",
         "title": "AI backend",
         "sub": "other repository",
         "detail": "AI repository: reads the ai certificate ARN, publishes its API Gateway domain (none while disabled).",
-        "writes": ["ai-certificate-arn"],
-        "reads": ["ai"],
+        "pointers": ["ai-certificate-arn"],
+        "registry": ["ai"],
     },
 }
 
-# Steps of the Stacks scene. "edges": none, "writes", "reads" or "all"; build.py adds the names it read from the template.
-STEPS: list[dict[str, Any]] = [
-    {
-        "edges": "none",
-        "title": "One stack per environment",
-        "text": "oecalc-shared-api-hostname-<env>, plain CloudFormation with the AWS::LanguageExtensions transform (Fn::ForEach for the alarms), so it needs CAPABILITY_AUTO_EXPAND. No nested stack. dev is deployed; prod is not yet. The Terraform twin in aws/terraform is not a stack and is not counted here.",
+# Every resource of each stack: (plain purpose, node id where the page shows it). Nested stacks are keyed by their
+# logical id in the root template; their rows come from the nested template.
+RESOURCES: dict[str, dict[str, tuple[str, str]]] = {
+    "stk-certificates": {
+        "ApiCertificate": (
+            "Regional certificate of api.<web domain>, RSA 2048, DNS validated by a record the DNS repository applies from the contract; every API backend attaches it to its custom domain. Deleted with the stack.",
+            "c_api",
+        ),
+        "ApiCertificateArnParameter": (
+            "Pointer /oecalc/<env>/api-certificate-arn with the ARN of the api certificate: the contract with the backends. Created only once the certificate is ISSUED.",
+            "c_papi",
+        ),
+        "WsCertificate": (
+            "Regional certificate of ws.<web domain> for the WebSocket backend.",
+            "c_ws",
+        ),
+        "WsCertificateArnParameter": ("Pointer /oecalc/<env>/ws-certificate-arn.", "c_pws"),
+        "AiCertificate": (
+            "Regional certificate of ai.<web domain> for the AI backend; CloudFormation only (no Terraform twin, deviation D1).",
+            "c_ai",
+        ),
+        "AiCertificateArnParameter": ("Pointer /oecalc/<env>/ai-certificate-arn.", "c_pai"),
     },
-    {
-        "edges": "writes",
-        "title": "What it publishes",
-        "text": "No output is exported: the backends read SSM parameters written by the stack.",
+    "stk-api-hostname": {
+        "AlertsStack": ("The alerts nested stack.", "s_alerts"),
+        "ApiMonitoringStack": ("Monitoring nested stack of the api certificate.", "s_mon"),
+        "WsMonitoringStack": ("Monitoring nested stack of the ws certificate.", "s_mon"),
+        "AiMonitoringStack": ("Monitoring nested stack of the ai certificate.", "s_mon"),
     },
-    {
-        "edges": "reads",
-        "title": "What it reads",
-        "text": "The deploy reads the backend registry in SSM and passes it as stack parameters; an empty value means no record.",
+    "AlertsStack": {
+        "AlertsTopic": (
+            "Receives the expiry alarms of all certificates. No customer key: an AWS managed key would block CloudWatch.",
+            "a_topic",
+        ),
+        "AlertsTopicPolicy": (
+            "Lets only CloudWatch of the same account publish to the topic and denies any publish without TLS.",
+            "a_topic",
+        ),
+        "AlertsEmailSubscription": (
+            "Sends the alarms by email to the support address (SUPPORT_EMAIL, a NoEcho parameter); the recipient confirms it once.",
+            "a_sub",
+        ),
     },
-    {
-        "edges": "all",
-        "title": "The whole set",
-        "text": "dev: every resource of the table (records only for published backends). prod: the api certificate, its parameter, the topic, policy, subscription and two alarms, plus published api records. List it with aws cloudformation list-stack-resources --stack-name oecalc-shared-api-hostname-<env>.",
+    "ApiMonitoringStack": {
+        "CertExpiry30dAlarm": (
+            "Fires when the api certificate has 30 days or less left.",
+            "a_alapi",
+        ),
+        "CertExpiry7dAlarm": ("Fires when the api certificate has 7 days or less left.", "a_alapi"),
     },
-]
-
-# Every resource of the template, after Fn::ForEach: (plain purpose, node id where the page shows it, or "").
-RESOURCES: dict[str, tuple[str, str]] = {
-    "ApiCertificate": (
-        "Regional certificate of api.<web domain>, validated by a CNAME in the hosted zone; every backend attaches it to its custom domain.",
-        "c_api",
-    ),
-    "ApiCertificateArnParameter": (
-        "Publishes the ARN of the api certificate at /oecalc/<env>/api-certificate-arn: the contract with the backends.",
-        "c_papi",
-    ),
-    "AlertsTopic": ("Receives the expiry alarms of all certificates.", "a_topic"),
-    "AlertsTopicPolicy": (
-        "Lets only CloudWatch of the same account publish to the topic and denies any publish without TLS.",
-        "a_topic",
-    ),
-    "AlertsEmailSubscription": (
-        "Sends the alarms by email to the support address (SUPPORT_EMAIL, a NoEcho parameter); the recipient confirms it once.",
-        "a_sub",
-    ),
-    "ApiCertExpiry30dAlarm": (
-        "Fires when the api certificate has 30 days or less left.",
-        "a_alapi",
-    ),
-    "ApiCertExpiry7dAlarm": ("Fires when the api certificate has 7 days or less left.", "a_alapi"),
-    "ApiRecordSls": (
-        "Weighted alias of api.<web domain> to the sls backend; weight API_WEIGHT_SLS.",
-        "q_rec",
-    ),
-    "ApiRecordEcs": (
-        "Weighted alias of api.<web domain> to the ecs backend; weight API_WEIGHT_ECS.",
-        "q_rec",
-    ),
-    "ApiRecordEks": (
-        "Weighted alias of api.<web domain> to the eks backend; weight API_WEIGHT_EKS.",
-        "q_rec",
-    ),
-    "ApiRecordEc2": (
-        "Weighted alias of api.<web domain> to the ec2 backend; weight API_WEIGHT_EC2.",
-        "q_rec",
-    ),
-    "WsCertificate": (
-        "Regional certificate of ws.<web domain> for the WebSocket backend.",
-        "h_wscert",
-    ),
-    "WsCertificateArnParameter": (
-        "Publishes the ws certificate ARN at /oecalc/<env>/ws-certificate-arn.",
-        "c_pws",
-    ),
-    "WsCertExpiry30dAlarm": ("Fires when the ws certificate has 30 days or less left.", "a_alws"),
-    "WsCertExpiry7dAlarm": ("Fires when the ws certificate has 7 days or less left.", "a_alws"),
-    "WsRecord": ("Simple alias of ws.<web domain> to the WebSocket backend (no weight).", "h_ws"),
-    "AiCertificate": (
-        "Regional certificate of ai.<web domain> for the AI backend; CloudFormation only (no Terraform twin).",
-        "h_aicert",
-    ),
-    "AiCertificateArnParameter": (
-        "Publishes the ai certificate ARN at /oecalc/<env>/ai-certificate-arn; exists only after issuance.",
-        "c_pai",
-    ),
-    "AiCertExpiry30dAlarm": ("Fires when the ai certificate has 30 days or less left.", "a_alai"),
-    "AiCertExpiry7dAlarm": ("Fires when the ai certificate has 7 days or less left.", "a_alai"),
-    "AiRecord": (
-        "Simple alias of ai.<web domain> to the AI backend (no weight); never created while the backend publishes none.",
-        "h_ai",
-    ),
+    "WsMonitoringStack": {
+        "CertExpiry30dAlarm": ("Fires when the ws certificate has 30 days or less left.", "a_alws"),
+        "CertExpiry7dAlarm": ("Fires when the ws certificate has 7 days or less left.", "a_alws"),
+    },
+    "AiMonitoringStack": {
+        "CertExpiry30dAlarm": ("Fires when the ai certificate has 30 days or less left.", "a_alai"),
+        "CertExpiry7dAlarm": ("Fires when the ai certificate has 7 days or less left.", "a_alai"),
+    },
 }

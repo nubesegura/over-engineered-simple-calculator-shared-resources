@@ -69,12 +69,12 @@ details{background:var(--panel);border:1px solid var(--line);margin-bottom:8px;p
 <script>
 const DATA = {
  "title": "Shared resources: GitHub Actions pipelines",
- "subtitle": "Seven workflows: CI, the custom rules scan, Deploy DEV, Deploy PROD, the reusable deployment, Destroy DEV and the daily drift check. The deployments drive Terraform; dev is CloudFormation today, deployed from the owner's machine.",
- "asOf": "2026-12-03",
- "source": ".github/workflows/*.yml, .github/actions/setup-iac, aws/scripts/plan_guard.py and post_destroy_check.py (working tree, develop); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
+ "subtitle": "Ten workflows: CI, the custom rules scan, Certificates DEV and PROD with the reusable certificates workflow, Deploy DEV and PROD with the reusable deployment, Destroy DEV and the daily drift check. Each deployment workflow runs CloudFormation or Terraform as the GitHub variable IAC_TOOL says (dev: CloudFormation).",
+ "asOf": "2026-12-08",
+ "source": ".github/workflows/*.yml, .github/actions/front-checks and setup-iac, aws/scripts (cert_gate, contract_publisher, changeset_guard, edge_inputs, plan_guard, post_destroy_check) (working tree of the spec 006 branch, not run); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
  "files": {
   "ci.yml": {
-   "role": "Quality gates: Terraform format, team standards, module validation, the Python unit tests, and the docs job (lint and diagrams up to date). It never touches AWS. A newer pull request run of the same ref cancels the older one; a run called by a deploy has its own concurrency group and is never cancelled.",
+   "role": "Quality gates: Terraform format and standards, module validation, CloudFormation lint and rules, workflow lint, the Python unit tests, and the docs job (lint and diagrams up to date). It never touches AWS. A newer pull request run of the same ref cancels the older one; a run called by a deploy has its own concurrency group and is never cancelled.",
    "triggers": [
     "pull request to develop or main",
     "called by deploy-dev.yml and deploy-prod.yml"
@@ -89,10 +89,35 @@ const DATA = {
    ],
    "calls": []
   },
-  "deploy-dev.yml": {
-   "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+  "certificates-dev.yml": {
+   "role": "Entry point of the certificates of dev: calls the reusable certificates.yml with environment dev and passes the secrets ROLE_ARN and AWS_ACCOUNT_ID by name. No CI run. Concurrency group iac-dev, shared with every workflow of dev.",
    "triggers": [
-    "push to develop that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+    "manual only (no inputs; only develop passes the branch check)"
+   ],
+   "calls": [
+    "certificates.yml"
+   ]
+  },
+  "certificates-prod.yml": {
+   "role": "Entry point of the certificates of prod: calls the reusable certificates.yml with environment prod and passes the secrets ROLE_ARN and AWS_ACCOUNT_ID by name. Concurrency group iac-prod. The prod GitHub environment should have required reviewers.",
+   "triggers": [
+    "manual only (no inputs; only main passes the branch check)"
+   ],
+   "calls": [
+    "certificates.yml"
+   ]
+  },
+  "certificates.yml": {
+   "role": "The reusable certificates workflow of one environment (one job, shown in parts): requests or updates the ACM certificates with the tool in IAC_TOOL, publishes their validation records in the DNS contract and waits until they are issued and their SSM pointers exist.",
+   "triggers": [
+    "called by certificates-dev.yml and certificates-prod.yml (input environment; required secrets ROLE_ARN, AWS_ACCOUNT_ID)"
+   ],
+   "calls": []
+  },
+  "deploy-dev.yml": {
+   "role": "Entry point of dev: runs CI, then the reusable deployment with environment dev, passing the secrets ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL by name. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only). Concurrency group iac-dev.",
+   "triggers": [
+    "push to develop that changes aws/terraform/environments/**, aws/terraform/modules/**, aws/cloudformation/**, aws/scripts/**, .github/workflows/** or .github/actions/**",
     "manual (no inputs)"
    ],
    "calls": [
@@ -101,9 +126,9 @@ const DATA = {
    ]
   },
   "deploy-prod.yml": {
-   "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only).",
+   "role": "Entry point of prod: runs CI, then the reusable deployment with environment prod, passing the secrets ROLE_ARN, AWS_ACCOUNT_ID and SUPPORT_EMAIL by name. The deploy job runs on a manual run, or on a push only when DEPLOY_ON_PUSH is 'true' (false today, so a push runs CI only). Concurrency group iac-prod.",
    "triggers": [
-    "push to main that changes aws/terraform/environments/**, aws/terraform/modules/**, .github/workflows/** or .github/actions/**",
+    "push to main that changes aws/terraform/environments/**, aws/terraform/modules/**, aws/cloudformation/**, aws/scripts/**, .github/workflows/** or .github/actions/**",
     "manual (no inputs; only main passes the branch check)"
    ],
    "calls": [
@@ -112,21 +137,21 @@ const DATA = {
    ]
   },
   "deploy.yml": {
-   "role": "The reusable Terragrunt deployment of one environment (one job, shown in two parts).",
+   "role": "The reusable deployment of one environment (one job, shown in parts): the main CloudFormation root stack with its nested stacks, or the Terraform main unit, as IAC_TOOL says, then the alias records of the DNS contract.",
    "triggers": [
-    "called by deploy-dev.yml and deploy-prod.yml (input environment)"
+    "called by deploy-dev.yml and deploy-prod.yml (input environment; required secrets ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL)"
    ],
    "calls": []
   },
   "destroy-dev.yml": {
-   "role": "Manual teardown of dev with Terragrunt: plan by default, typed confirmation to destroy. prod has no destroy workflow.",
+   "role": "Manual teardown of dev with the tool in IAC_TOOL: plan by default, typed confirmation to destroy. prod has no destroy workflow. DNS records are not touched: the DNS repository owns them.",
    "triggers": [
     "manual (inputs mode = plan | destroy, confirm), from develop only"
    ],
    "calls": []
   },
   "drift-check.yml": {
-   "role": "Daily read-only Terraform plan of dev; fails when the plan is not empty or cannot be computed.",
+   "role": "Daily read-only drift check of dev with the tool in IAC_TOOL: stack drift or Terraform plans, plus the DNS contract comparison; fails when something differs or cannot be computed.",
    "triggers": [
     "schedule 17 6 * * * (daily 06:17 UTC)",
     "manual (no inputs)"
@@ -201,7 +226,7 @@ const DATA = {
    "job": "terraform-validate",
    "name": "Terraform validate",
    "meta": "ubuntu-latest, no credentials",
-   "summary": "Initialises the api-hostname module without a backend and validates it. No AWS call.",
+   "summary": "Initialises the certificates and api-hostname modules without a backend and validates them. No AWS call.",
    "tasks": [
     {
      "t": "Check out, set up tools",
@@ -216,8 +241,8 @@ const DATA = {
      ]
     },
     {
-     "t": "Validate the module",
-     "do": "terraform init -backend=false and terraform validate in aws/terraform/modules/api-hostname.",
+     "t": "Validate both modules",
+     "do": "terraform init -backend=false and terraform validate in aws/terraform/modules/certificates, then api-hostname.",
      "steps": [
       "Validate Modules"
      ],
@@ -232,7 +257,7 @@ const DATA = {
    "job": "plan-guard-tests",
    "name": "Python unit tests",
    "meta": "ubuntu-latest, Python 3.14, no AWS access",
-   "summary": "Runs the tests in aws/scripts/tests with pytest: the plan guard rules and the local change set helper (skipped: that helper is git-ignored).",
+   "summary": "Runs the tests in aws/scripts/tests with pytest: plan guard, change-set guard, certificate gate, contract builder and publisher, edge inputs, CloudFormation and Terraform parity, template rules, and the local change set helper (skipped: that helper is git-ignored).",
    "tasks": [
     {
      "t": "Check out code",
@@ -241,7 +266,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      101
+      198
      ]
     },
     {
@@ -251,7 +276,7 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      104
+      201
      ]
     },
     {
@@ -261,7 +286,7 @@ const DATA = {
       "Install test dependencies"
      ],
      "lines": [
-      109
+      206
      ]
     },
     {
@@ -271,7 +296,7 @@ const DATA = {
       "Test aws/scripts (plan guard and local helper)"
      ],
      "lines": [
-      112
+      209
      ]
     }
    ]
@@ -291,8 +316,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      119,
-      122
+      216,
+      219
      ]
     },
     {
@@ -302,7 +327,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      129
+      226
      ]
     },
     {
@@ -312,7 +337,7 @@ const DATA = {
       "Ruff (lint and format)"
      ],
      "lines": [
-      132
+      229
      ]
     },
     {
@@ -322,7 +347,7 @@ const DATA = {
       "Pytest (diagram builders --check)"
      ],
      "lines": [
-      137
+      234
      ]
     }
    ]
@@ -416,12 +441,112 @@ const DATA = {
     }
    ]
   },
+  "ci_cfn": {
+   "file": "ci.yml",
+   "job": "cloudformation",
+   "name": "CloudFormation lint",
+   "meta": "ubuntu-latest, Python 3.14, no AWS access",
+   "summary": "Lints the three templates, checks the template rules and the packaging, and refuses any Route 53, hosted zone, IAM or RAM reference in the templates, the Terraform code, the workflows, the actions and aws/scripts.",
+   "tasks": [
+    {
+     "t": "Check out, set up Python",
+     "do": "Gets the code and Python 3.14 with the pip cache.",
+     "steps": [
+      "Checkout Repository",
+      "Setup Python"
+     ],
+     "lines": [
+      101,
+      104
+     ]
+    },
+    {
+     "t": "Install dependencies",
+     "do": "pip installs scripts/requirements-dev.txt and cfn-lint 1.50.0.",
+     "steps": [
+      "Install Dependencies"
+     ],
+     "lines": [
+      111
+     ]
+    },
+    {
+     "t": "Lint the templates",
+     "do": "cfn-lint on template.yaml, nested/*.yaml and certificates.yaml; W3002 (local TemplateURL) is ignored because the deploy packages them.",
+     "steps": [
+      "cfn-lint (root, nested and certificates templates)"
+     ],
+     "lines": [
+      116
+     ]
+    },
+    {
+     "t": "Check rules and packaging",
+     "do": "pytest aws/scripts/tests/test_templates.py: template rules, and every TemplateURL is a local file.",
+     "steps": [
+      "Template rules and packaging check (every TemplateURL is a local file)"
+     ],
+     "lines": [
+      123
+     ]
+    },
+    {
+     "t": "Refuse Route 53, IAM, RAM",
+     "do": "First a negative test: four planted references (Terraform record, template record set, record change in a workflow and in a script) must each be caught. Then grep on aws/cloudformation, aws/terraform, .github/workflows, .github/actions (any Route 53, hosted zone, IAM or RAM reference) and aws/scripts (record changes, a Route 53 client, ROUTE53_ZONE_ID); tests, fixtures and ci.yml are left out. A hit fails the job.",
+     "steps": [
+      "No Route 53 and no IAM or RAM resource"
+     ],
+     "lines": [
+      131
+     ]
+    }
+   ]
+  },
+  "ci_wf": {
+   "file": "ci.yml",
+   "job": "workflows",
+   "name": "Workflow lint",
+   "meta": "ubuntu-latest, no AWS access",
+   "summary": "Lints the workflow files with actionlint 1.7.7 and the versioned shell scripts with shellcheck.",
+   "tasks": [
+    {
+     "t": "Check out code",
+     "do": "Gets the code.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      175
+     ]
+    },
+    {
+     "t": "Run actionlint",
+     "do": "Downloads actionlint 1.7.7 with its install script and runs it on .github/workflows.",
+     "steps": [
+      "actionlint"
+     ],
+     "lines": [
+      178
+     ]
+    },
+    {
+     "t": "Run shellcheck",
+     "do": "shellcheck on every versioned *.sh file (git ls-files); none today, so it only says so.",
+     "steps": [
+      "shellcheck (versioned shell scripts)"
+     ],
+     "lines": [
+      184
+     ]
+    }
+   ]
+  },
   "d_guard": {
    "file": "deploy.yml",
    "job": "deploy",
    "name": "Guards and login",
-   "meta": "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)",
-   "summary": "Part 1 of the single deploy job. The calling job starts it only on a manual run, or on a push when the repository variable DEPLOY_ON_PUSH is 'true'. The branch, the owning IaC tool and the configuration are checked before any AWS call, then the job logs in and checks the account.",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)",
+   "summary": "Part 1 of the single deploy job. The calling job starts it only on a manual run, or on a push when DEPLOY_ON_PUSH is 'true'. The composite action front-checks checks branch, tool, configuration and hosts, then logs in and checks the account.",
    "tasks": [
     {
      "t": "Check out code",
@@ -430,96 +555,305 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      43
+      52
      ]
     },
     {
      "t": "Check branch matches env",
-     "do": "dev may only run from refs/heads/develop and prod only from refs/heads/main; any other branch stops the job.",
+     "do": "dev may only run from refs/heads/develop and prod only from refs/heads/main; any other branch stops the job before a role is assumed.",
      "steps": [
-      "Validate branch for the environment"
+      "Front checks"
      ],
      "lines": [
-      49
+      56
      ]
     },
     {
-     "t": "Check IaC tool lock",
-     "do": "Reads the GitHub environment variable IAC_TOOL: only terraform (or unset) continues. cloudformation stops the job and points to the local CloudFormation script.",
+     "t": "Resolve the IaC tool",
+     "do": "Reads the GitHub environment variable IAC_TOOL: cloudformation runs the CloudFormation steps, terraform or unset the Terraform steps; any other value stops the job.",
      "steps": [
-      "Check the IaC tool of the environment"
+      "Front checks"
      ],
      "lines": [
-      63
+      56
      ]
     },
     {
      "t": "Check configuration",
-     "do": "AWS_REGION, ROUTE53_ZONE_ID, the secrets ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL and at least one API_WEIGHT_* must be set; AWS_REGION must equal aws_region in env.hcl.",
+     "do": "AWS_REGION and the secrets ROLE_ARN and AWS_ACCOUNT_ID must be set, and SUPPORT_EMAIL (alarm notifications); aws/cloudformation/parameters/<env>-<AWS_REGION>.json must exist. Nothing is called in AWS yet.",
      "steps": [
-      "Validate environment configuration"
+      "Front checks"
      ],
      "lines": [
-      76
+      56
+     ]
+    },
+    {
+     "t": "Check hosts are subdomains",
+     "do": "Sets up Python 3.14, then aws/scripts/edge_inputs.py checks that api (and ws, ai when switched on in the parameters file) are lowercase subdomains of the web domain.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      56
      ]
     },
     {
      "t": "Log in to AWS (OIDC)",
-     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC, 3600-second session, region AWS_REGION.",
      "steps": [
-      "Configure AWS Credentials"
+      "Front checks"
      ],
      "lines": [
-      111
+      56
      ]
     },
     {
      "t": "Verify target account",
-     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops.",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret (masked in the log); otherwise the job stops before any write.",
      "steps": [
-      "Verify target AWS account"
+      "Front checks"
      ],
      "lines": [
-      118
+      56
      ]
     }
    ]
   },
-  "d_apply": {
+  "d_cfn_chk": {
    "file": "deploy.yml",
    "job": "deploy",
-   "name": "Plan, guard, apply",
-   "meta": "ubuntu-latest, environment: dev|prod, concurrency deploy-<env> (never cancels a running one)",
-   "summary": "Part 2 of the deploy job: Terragrunt plans the api-hostname unit once, the plan guard reads that saved plan, and the same file is applied.",
+   "name": "CloudFormation: checks",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)",
+   "summary": "Part 2 (IAC_TOOL cloudformation): everything is checked before the first write: certificates, registry and contract, packaging and the stack status.",
    "tasks": [
+    {
+     "t": "Read the parameters",
+     "do": "parameters/<env>-<region>.json: EnvironmentType must match; hosts and switches come from WsHostEnabled and AiHostEnabled; stack stk-useast2-oecalc-api-hostname-<env>. Writes small bash functions with bounded loops (stack status, wait for a change set or a delete); no step uses aws cloudformation wait.",
+     "steps": [
+      "Read the versioned parameters",
+      "Shell helpers"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      72,
+      98
+     ]
+    },
+    {
+     "t": "Check the certificates",
+     "do": "aws/scripts/cert_gate.py check: every needed SSM pointer /oecalc/<env>/<host>-certificate-arn must exist and its certificate must be ISSUED, otherwise the run stops with 'run Certificates <ENV> and the DNS repository first'. The ARNs become masked step outputs.",
+     "steps": [
+      "Check the certificates (fail fast)"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      178
+     ]
+    },
+    {
+     "t": "Check registry, build contract",
+     "do": "Reads /oecalc/<env>/api-backends recursively, then contract_publisher.py build checks names, zone ids, weights (API_WEIGHT_*, 0-255, not all 0) and hosts. A read error or a bad value stops the run; nothing is written.",
+     "steps": [
+      "Check the registry and build the contract"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      194
+     ]
+    },
+    {
+     "t": "Package nested templates",
+     "do": "s3api head-bucket with --expected-bucket-owner first: a bucket that is missing or owned by another account stops the run, nothing packaged. Then aws cloudformation package uploads nested/alerts.yaml and nested/monitoring.yaml to the baseline bucket bckt-useast2-baseline-cfnartifacts-org-<account-id> (name masked), prefix of this repository and <env>.",
+     "steps": [
+      "Package the nested templates"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      214
+     ]
+    },
+    {
+     "t": "Choose the mode",
+     "do": "No stack: CREATE. Complete stack: UPDATE. ROLLBACK_COMPLETE: dev deletes and recreates it, prod stops (owner action). Any other status stops red.",
+     "steps": [
+      "Choose the mode from the stack status"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      235
+     ]
+    },
+    {
+     "t": "Delete rolled-back stack",
+     "do": "dev only: the stack of a rolled-back first creation holds nothing; it is deleted (bounded wait) and created again.",
+     "steps": [
+      "Delete the empty rolled-back stack (dev)"
+     ],
+     "if": "mode is recreate",
+     "lines": [
+      263
+     ]
+    }
+   ]
+  },
+  "d_cfn_run": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "CloudFormation: change set",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)",
+   "summary": "Part 3 (IAC_TOOL cloudformation): one change set with the nested stacks, the guard over root and nested change sets, the execution, and the alias records published last.",
+   "tasks": [
+    {
+     "t": "Create the change set",
+     "do": "Parameters file plus SUPPORT_EMAIL and the three certificate ARNs (never in files); CAPABILITY_AUTO_EXPAND and --include-nested-stacks. Stack tags: team-owner, project-name, app-name and repo-name read from mandatory_tags of root.hcl (a missing one stops the step), env-type from the environment. A change set with no changes means nothing to execute.",
+     "steps": [
+      "Create the change set (nested stacks included)"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      273
+     ]
+    },
+    {
+     "t": "Refuse removals, replacements",
+     "do": "Describes the root and every nested change set (at most 20). aws/scripts/changeset_guard.py refuses any Remove or any replacement True or Conditional; the message starts 'The change set cannot be approved: ' and names certificates and pointers. Only logical ids and types go to the job summary. A child stack that goes away, or one modified without a nested change set to review, is refused too.",
+     "steps": [
+      "Refuse removals and replacements (change-set guard)"
+     ],
+     "if": "the change set has changes",
+     "lines": [
+      330
+     ]
+    },
+    {
+     "t": "Delete the refused change set",
+     "do": "Only after the guard refused: the change set is deleted, nothing was executed.",
+     "steps": [
+      "Delete the refused change set"
+     ],
+     "if": "the guard refused",
+     "always": true,
+     "lines": [
+      370
+     ]
+    },
+    {
+     "t": "Execute and wait",
+     "do": "execute-change-set, then a bounded wait of 40 minutes; any status other than CREATE_COMPLETE or UPDATE_COMPLETE fails and lists the first failed events.",
+     "steps": [
+      "Execute the change set"
+     ],
+     "if": "the change set has changes",
+     "lines": [
+      378
+     ]
+    },
+    {
+     "t": "Publish the alias records",
+     "do": "aws/scripts/contract_publisher.py publish --kind alias: writes only the changed alias records under /oecalc/<env>/dns-contract/ (manifest last) and deletes stale alias ids. Runs even when nothing else changed. An empty registry that would remove published aliases fails unless ALLOW_EMPTY_ALIASES is 'true'.",
+     "steps": [
+      "Publish the alias records"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      400
+     ]
+    },
+    {
+     "t": "Upload the DNS contract",
+     "do": "Uploads dns-contract.json as the artifact dns-contract-<env> (30 days), unless the run was cancelled; nothing to upload when the publish did not run.",
+     "steps": [
+      "Upload the DNS contract"
+     ],
+     "if": "not cancelled",
+     "always": true,
+     "lines": [
+      537
+     ]
+    }
+   ]
+  },
+  "d_tf_chk": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Terraform: checks",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)",
+   "summary": "Part 2 (IAC_TOOL terraform or unset): the same fail-fast checks as CloudFormation, before any plan.",
+   "tasks": [
+    {
+     "t": "Read the configuration",
+     "do": "AWS_REGION must equal aws_region in <env>/env.hcl; web domain from env.hcl, context from root.hcl; ws switch from env.hcl (Terraform has no ai host).",
+     "steps": [
+      "Read the Terraform configuration"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      418
+     ]
+    },
+    {
+     "t": "Check the certificates",
+     "do": "aws/scripts/cert_gate.py check: every needed SSM pointer /oecalc/<env>/<host>-certificate-arn must exist and its certificate must be ISSUED, otherwise the run stops with 'run Certificates <ENV> and the DNS repository first'.",
+     "steps": [
+      "Check the certificates (fail fast, Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      449
+     ]
+    },
+    {
+     "t": "Check registry, build contract",
+     "do": "Reads /oecalc/<env>/api-backends recursively, then contract_publisher.py build checks names, zone ids, weights (API_WEIGHT_*, 0-255, not all 0) and hosts. A read error or a bad value stops the run; nothing is written.",
+     "steps": [
+      "Check the registry and build the contract (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      463
+     ]
+    },
     {
      "t": "Set up Terraform, Terragrunt",
      "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
      "steps": [
       "Setup IaC Tooling"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      128
+      481
      ]
-    },
+    }
+   ]
+  },
+  "d_tf_run": {
+   "file": "deploy.yml",
+   "job": "deploy",
+   "name": "Terraform: plan and apply",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)",
+   "summary": "Part 3 (IAC_TOOL terraform or unset): Terragrunt plans the main unit once, the plan guard reads that saved plan, the same file is applied, and the alias records are published last.",
+   "tasks": [
     {
-     "t": "Plan the unit",
-     "do": "terragrunt plan -out=tfplan in <env>/us-east-2/edge/api-hostname. The module reads the backend registry in SSM and fails when every published backend has weight 0.",
+     "t": "Plan the main unit",
+     "do": "terragrunt plan -out=tfplan in <env>/us-east-2/edge/api-hostname (topic and alarms). The certificate ARNs come from its dependency on the certificates unit.",
      "steps": [
       "Terragrunt Plan"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      136
+      490
      ]
     },
     {
      "t": "Refuse deletes, replacements",
-     "do": "aws/scripts/plan_guard.py check on the plan JSON: any delete or replacement fails, except the pure delete of a weighted record of a backend no longer published, of the ws record, or of a retired 90/60/15 day alarm. Retired items go to the job summary.",
+     "do": "aws/scripts/plan_guard.py check on the plan JSON: any delete or replacement is refused, with no exception; certificates and pointers are named apart.",
      "steps": [
       "Refuse destroys and replacements"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      145
+      497
      ]
     },
     {
@@ -528,28 +862,53 @@ const DATA = {
      "steps": [
       "Terragrunt Apply"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      154
+      505
+     ]
+    },
+    {
+     "t": "Publish the alias records",
+     "do": "aws/scripts/contract_publisher.py publish --kind alias: writes only the changed alias records under /oecalc/<env>/dns-contract/ (manifest last) and deletes stale alias ids. Runs even when nothing else changed. An empty registry that would remove published aliases fails unless ALLOW_EMPTY_ALIASES is 'true'.",
+     "steps": [
+      "Publish the alias records (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      512
      ]
     },
     {
      "t": "Write the summary",
-     "do": "Host name and the weight of every published backend (terragrunt output) in the job summary.",
+     "do": "Host name of the API edge (terragrunt output) in the job summary.",
      "steps": [
       "Summary of the API edge"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      158
+      526
+     ]
+    },
+    {
+     "t": "Upload the DNS contract",
+     "do": "Uploads dns-contract.json as the artifact dns-contract-<env> (30 days), unless the run was cancelled; nothing to upload when the publish did not run.",
+     "steps": [
+      "Upload the DNS contract"
+     ],
+     "if": "not cancelled",
+     "always": true,
+     "lines": [
+      537
      ]
     }
    ]
   },
-  "x_guard": {
-   "file": "destroy-dev.yml",
-   "job": "destroy",
+  "c_guard": {
+   "file": "certificates.yml",
+   "job": "certificates",
    "name": "Guards and login",
-   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV), 120 min",
-   "summary": "Part 1 of the destroy job: request, IaC tool lock and configuration are checked before AWS, then the job logs in to the dev account.",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)",
+   "summary": "Part 1 of the single certificates job: the same front checks as the deploy (SUPPORT_EMAIL not needed), then login and account check.",
    "tasks": [
     {
      "t": "Check out code",
@@ -558,7 +917,380 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      58
+      49
+     ]
+    },
+    {
+     "t": "Check branch matches env",
+     "do": "dev may only run from refs/heads/develop and prod only from refs/heads/main; any other branch stops the job before a role is assumed.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Resolve the IaC tool",
+     "do": "Reads the GitHub environment variable IAC_TOOL: cloudformation runs the CloudFormation steps, terraform or unset the Terraform steps; any other value stops the job.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Check configuration",
+     "do": "AWS_REGION and the secrets ROLE_ARN and AWS_ACCOUNT_ID must be set; aws/cloudformation/parameters/<env>-<AWS_REGION>.json must exist. Nothing is called in AWS yet.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Check hosts are subdomains",
+     "do": "Sets up Python 3.14, then aws/scripts/edge_inputs.py checks that api (and ws, ai when switched on in the parameters file) are lowercase subdomains of the web domain.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Log in to AWS (OIDC)",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC, 3600-second session, region AWS_REGION.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    },
+    {
+     "t": "Verify target account",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret (masked in the log); otherwise the job stops before any write.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      53
+     ]
+    }
+   ]
+  },
+  "c_cfn1": {
+   "file": "certificates.yml",
+   "job": "certificates",
+   "name": "CloudFormation: change set",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)",
+   "summary": "Part 2 (IAC_TOOL cloudformation): a change set of the certificates stack, guarded and executed. The certificates then wait for their validation records.",
+   "tasks": [
+    {
+     "t": "Read the parameters",
+     "do": "parameters/certificates-<env>-<region>.json: EnvironmentType must match; hosts from WsHostEnabled and AiHostEnabled; stack stk-useast2-oecalc-certificates-<env>. Writes small bash functions with bounded loops (stack status, wait for a change set or a delete); no step uses aws cloudformation wait.",
+     "steps": [
+      "Read the versioned parameters",
+      "Shell helpers"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      224,
+      250
+     ]
+    },
+    {
+     "t": "Choose the mode",
+     "do": "No stack: create. Complete or failed stack: update. ROLLBACK_COMPLETE: dev recreates, prod stops. A stack still in progress: resume (no new change set). Delete states stop.",
+     "steps": [
+      "Choose the mode from the stack status"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      314
+     ]
+    },
+    {
+     "t": "Delete rolled-back stack",
+     "do": "dev only: the empty stack of a rolled-back first creation is deleted, then created again.",
+     "steps": [
+      "Delete the empty rolled-back stack (dev)"
+     ],
+     "if": "mode is recreate",
+     "lines": [
+      352
+     ]
+    },
+    {
+     "t": "Create the change set",
+     "do": "certificates.yaml with the parameters file. Stack tags: team-owner, project-name, app-name and repo-name read from mandatory_tags of root.hcl (a missing one stops the step), env-type from the environment. CREATE uses --on-stack-failure DO_NOTHING, so a failed creation keeps its resources and the next run retries.",
+     "steps": [
+      "Create the change set"
+     ],
+     "if": "mode is create, update or recreate",
+     "lines": [
+      361
+     ]
+    },
+    {
+     "t": "Refuse removals, replacements",
+     "do": "changeset_guard.py --mode certificates on the change set. aws/scripts/changeset_guard.py refuses any Remove or any replacement True or Conditional; the message starts 'The change set cannot be approved: ' and names certificates and pointers. Only logical ids and types go to the job summary.",
+     "steps": [
+      "Refuse removals and replacements (change-set guard)"
+     ],
+     "if": "the change set has changes",
+     "lines": [
+      411
+     ]
+    },
+    {
+     "t": "Delete the refused change set",
+     "do": "Only after the guard refused: the change set is deleted.",
+     "steps": [
+      "Delete the refused change set"
+     ],
+     "if": "the guard refused",
+     "always": true,
+     "lines": [
+      426
+     ]
+    },
+    {
+     "t": "Execute the change set",
+     "do": "execute-change-set without waiting; an UPDATE uses --disable-rollback so a pending certificate is not lost.",
+     "steps": [
+      "Execute the change set"
+     ],
+     "if": "the change set has changes",
+     "lines": [
+      434
+     ]
+    }
+   ]
+  },
+  "c_cfn2": {
+   "file": "certificates.yml",
+   "job": "certificates",
+   "name": "CloudFormation: validation",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)",
+   "summary": "Part 3 (IAC_TOOL cloudformation): the validation records go to the DNS contract, then the job waits until the DNS repository has applied them and ACM issued the certificates.",
+   "tasks": [
+    {
+     "t": "Locate the certificates",
+     "do": "cert_gate.py locate (up to 10 tries, 15 s apart): stack resource first, ACM lookup by domain and Name tag as fallback; writes the validation records for the publisher.",
+     "steps": [
+      "Locate the certificates"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      447
+     ]
+    },
+    {
+     "t": "Publish validation records",
+     "do": "contract_publisher.py publish --kind validation: records/validation-<host> and manifests/validation under /oecalc/<env>/dns-contract; only changed parameters are written.",
+     "steps": [
+      "Publish the validation records"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      466
+     ]
+    },
+    {
+     "t": "Wait for the certificates",
+     "do": "cert_gate.py wait polls the stack for CERT_WAIT_MINUTES (default 45, 1-50), then checks the pointers. Green says 'run Deploy <ENV> now'; on timeout it names the pending host and the record to create.",
+     "steps": [
+      "Wait for the certificates"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      480
+     ]
+    },
+    {
+     "t": "Upload the validation contract",
+     "do": "Uploads dns-contract.json as certificates-contract-<env> (30 days), unless the run was cancelled.",
+     "steps": [
+      "Upload the validation contract"
+     ],
+     "if": "not cancelled",
+     "always": true,
+     "lines": [
+      492
+     ]
+    }
+   ]
+  },
+  "c_tf1": {
+   "file": "certificates.yml",
+   "job": "certificates",
+   "name": "Terraform: certificates",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)",
+   "summary": "Part 2 (IAC_TOOL terraform or unset): a first apply limited to the certificates, so their validation data exists, then the validation records go to the DNS contract.",
+   "tasks": [
+    {
+     "t": "Read the configuration",
+     "do": "AWS_REGION must equal aws_region in env.hcl; CERT_WAIT_MINUTES must be 1 to 50 when set; web domain and ws switch from env.hcl.",
+     "steps": [
+      "Read the Terraform configuration"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      68
+     ]
+    },
+    {
+     "t": "Set up Terraform, Terragrunt",
+     "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Setup IaC Tooling"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      105
+     ]
+    },
+    {
+     "t": "Plan the certificates only",
+     "do": "terragrunt plan with -target on aws_acm_certificate.api (and .ws) in <env>/us-east-2/edge/certificates.",
+     "steps": [
+      "Plan the certificates only (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      112
+     ]
+    },
+    {
+     "t": "Refuse deletes, replacements",
+     "do": "plan_guard.py check on that plan: any delete or replacement is refused.",
+     "steps": [
+      "Refuse destroys and replacements (certificates only)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      123
+     ]
+    },
+    {
+     "t": "Apply the certificates",
+     "do": "terragrunt apply of that saved plan.",
+     "steps": [
+      "Apply the certificates only (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      131
+     ]
+    },
+    {
+     "t": "Locate the certificates",
+     "do": "The ARNs come from the state of the unit (masked); cert_gate.py locate (up to 10 tries) writes the validation records.",
+     "steps": [
+      "Locate the certificates (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      138
+     ]
+    },
+    {
+     "t": "Publish validation records",
+     "do": "contract_publisher.py publish --kind validation (api and ws only).",
+     "steps": [
+      "Publish the validation records (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      169
+     ]
+    }
+   ]
+  },
+  "c_tf2": {
+   "file": "certificates.yml",
+   "job": "certificates",
+   "name": "Terraform: wait, pointers",
+   "meta": "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)",
+   "summary": "Part 3 (IAC_TOOL terraform or unset): the full plan of the unit, whose apply waits for issuance and then creates the SSM pointers.",
+   "tasks": [
+    {
+     "t": "Plan the full unit",
+     "do": "terragrunt plan -out=tfplan of the certificates unit.",
+     "steps": [
+      "Plan the full unit (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      181
+     ]
+    },
+    {
+     "t": "Refuse deletes, replacements",
+     "do": "plan_guard.py check on the full plan.",
+     "steps": [
+      "Refuse destroys and replacements (full unit)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      186
+     ]
+    },
+    {
+     "t": "Apply and wait",
+     "do": "terragrunt apply tfplan under a timeout of CERT_WAIT_MINUTES (default 45), capped at 40 minutes so the apply ends inside the job and the role session; the validation resources (create timeout 40 min) wait for ISSUED, then the pointers are created. A timeout says: apply the DNS repository, then run again.",
+     "steps": [
+      "Apply and wait for the certificates (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      196
+     ]
+    },
+    {
+     "t": "Check the pointers",
+     "do": "cert_gate.py check: every pointer exists and its certificate is ISSUED; the summary says 'run Deploy <ENV> now'.",
+     "steps": [
+      "Check the pointers (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      215
+     ]
+    },
+    {
+     "t": "Upload the validation contract",
+     "do": "Uploads dns-contract.json as certificates-contract-<env> (30 days), unless the run was cancelled.",
+     "steps": [
+      "Upload the validation contract"
+     ],
+     "if": "not cancelled",
+     "always": true,
+     "lines": [
+      492
+     ]
+    }
+   ]
+  },
+  "x_guard": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Guards and login",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev), 120 min",
+   "summary": "Part 1 of the destroy job: the request is checked, then the front checks for dev, login and account check.",
+   "tasks": [
+    {
+     "t": "Check out code",
+     "do": "Gets the code of the branch that started the run.",
+     "steps": [
+      "Checkout Repository"
+     ],
+     "lines": [
+      59
      ]
     },
     {
@@ -568,14 +1300,24 @@ const DATA = {
       "Validate the request"
      ],
      "lines": [
-      61
+      62
      ]
     },
     {
-     "t": "Check IaC tool lock",
-     "do": "Only IAC_TOOL terraform (or unset) continues; cloudformation stops and points to the local destroy script.",
+     "t": "Check branch matches env",
+     "do": "Always environment dev: only refs/heads/develop passes.",
      "steps": [
-      "Check the IaC tool of the environment"
+      "Front checks"
+     ],
+     "lines": [
+      79
+     ]
+    },
+    {
+     "t": "Resolve the IaC tool",
+     "do": "Reads the GitHub environment variable IAC_TOOL: cloudformation runs the CloudFormation steps, terraform or unset the Terraform steps; any other value stops the job.",
+     "steps": [
+      "Front checks"
      ],
      "lines": [
       79
@@ -583,71 +1325,183 @@ const DATA = {
     },
     {
      "t": "Check configuration",
-     "do": "AWS_REGION, ROLE_ARN and AWS_ACCOUNT_ID must be set, and AWS_REGION must equal aws_region in dev/env.hcl.",
+     "do": "AWS_REGION and the secrets ROLE_ARN and AWS_ACCOUNT_ID must be set; aws/cloudformation/parameters/<env>-<AWS_REGION>.json must exist. Nothing is called in AWS yet.",
      "steps": [
-      "Validate environment configuration"
+      "Front checks"
      ],
      "lines": [
-      92
+      79
+     ]
+    },
+    {
+     "t": "Check hosts are subdomains",
+     "do": "Sets up Python 3.14, then aws/scripts/edge_inputs.py checks that api (and ws, ai when switched on in the parameters file) are lowercase subdomains of the web domain.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      79
      ]
     },
     {
      "t": "Log in to AWS (OIDC)",
-     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC, 3600-second session, region AWS_REGION.",
      "steps": [
-      "Configure AWS Credentials"
+      "Front checks"
      ],
      "lines": [
-      110
+      79
      ]
     },
     {
      "t": "Verify target account",
-     "do": "The caller account must equal AWS_ACCOUNT_ID; the account number is masked in the log.",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret (masked in the log); otherwise the job stops before any write.",
      "steps": [
-      "Verify target AWS account"
+      "Front checks"
      ],
      "lines": [
-      117
+      79
      ]
     }
    ]
   },
-  "x_run": {
+  "x_cfn": {
    "file": "destroy-dev.yml",
    "job": "destroy",
-   "name": "Plan and destroy",
-   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV), 120 min",
-   "summary": "Part 2: refuses to destroy while a backend still publishes its target, plans the destruction, and destroys only in mode destroy, then checks that nothing is left.",
+   "name": "CloudFormation: teardown",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev), 120 min",
+   "summary": "Part 2 (IAC_TOOL cloudformation): main root stack first (its nested stacks go with it), then the certificates stack, the pointer check, the contract parameters and leftover certificates. Mode plan only lists.",
    "tasks": [
     {
-     "t": "Set up Terraform, Terragrunt",
-     "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "t": "Refuse if a backend is live",
+     "do": "Lists /oecalc/dev/api-backends in SSM. A published backend is a warning in mode plan and stops mode destroy (destroy the backends first).",
      "steps": [
-      "Setup IaC Tooling"
+      "Refuse while a backend is still published (CloudFormation)"
      ],
+     "if": "IAC_TOOL is cloudformation",
      "lines": [
-      128
-     ]
-    },
-    {
-     "t": "Check no backend published",
-     "do": "Lists /oecalc/dev/api-backends in SSM. A published backend is a warning in mode plan and stops mode destroy.",
-     "steps": [
-      "Check that no backend is still published"
-     ],
-     "lines": [
-      136
+      96
      ]
     },
     {
      "t": "Plan the destruction",
-     "do": "terragrunt run --all -- plan -destroy (lock timeout 300 s); the output is kept for the summary.",
+     "do": "Read only: lists the resources of the root stack, of each nested stack and of the certificates stack (logical ids and types), and the contract parameters, in the job summary.",
+     "steps": [
+      "Plan the destruction (CloudFormation)"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      113
+     ]
+    },
+    {
+     "t": "Delete the root stack",
+     "do": "delete-stack stk-useast2-oecalc-api-hostname-dev (topic, subscription and alarms go with the nested stacks); bounded wait of 60 minutes.",
+     "steps": [
+      "Destroy (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Delete the certificates stack",
+     "do": "delete-stack stk-useast2-oecalc-certificates-dev: certificates and pointers are deleted with it; same bounded wait.",
+     "steps": [
+      "Destroy (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Check the pointers are gone",
+     "do": "The pointers /oecalc/dev/{api,ws,ai}-certificate-arn must all be gone (ParameterNotFound); one left fails the job.",
+     "steps": [
+      "Destroy (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Delete own contract params",
+     "do": "Deletes the parameters under /oecalc/dev/dns-contract that carry the tag repo-name of this repository; any other parameter is kept with a warning.",
+     "steps": [
+      "Destroy (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Delete leftover certificates",
+     "do": "dev only: ACM certificates tagged with this repository and env-type dev that no stack removed are deleted when nothing uses them; a certificate still in use fails the job.",
+     "steps": [
+      "Destroy (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      155
+     ]
+    },
+    {
+     "t": "Verify nothing left",
+     "do": "aws/scripts/post_destroy_check.py (read only, 4 retries 60 s apart): resources tagged repo-name and env-type=dev, plus untagged kinds by naming convention. Anything left fails the job.",
+     "steps": [
+      "Verify nothing is left behind (CloudFormation)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      232
+     ]
+    }
+   ]
+  },
+  "x_tf": {
+   "file": "destroy-dev.yml",
+   "job": "destroy",
+   "name": "Terraform: teardown",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev), 120 min",
+   "summary": "Part 2 (IAC_TOOL terraform or unset): Terragrunt destroys the main unit, then the certificates unit; then the same pointer, contract and leftover certificate steps as CloudFormation.",
+   "tasks": [
+    {
+     "t": "Check region, set up tools",
+     "do": "AWS_REGION must equal aws_region in dev/env.hcl. Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
+     "steps": [
+      "Validate Terraform configuration",
+      "Setup IaC Tooling"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      250,
+      260
+     ]
+    },
+    {
+     "t": "Refuse if a backend is live",
+     "do": "Lists /oecalc/dev/api-backends in SSM. A published backend is a warning in mode plan and stops mode destroy (destroy the backends first).",
+     "steps": [
+      "Check that no backend is still published"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      269
+     ]
+    },
+    {
+     "t": "Plan the destruction",
+     "do": "terragrunt run --all -- plan -destroy (lock timeout 300 s): main unit first, certificates unit after it.",
      "steps": [
       "Plan the destruction"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      150
+      286
      ]
     },
     {
@@ -656,8 +1510,9 @@ const DATA = {
      "steps": [
       "Summary of what would be destroyed"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      155
+      292
      ]
     },
     {
@@ -668,7 +1523,40 @@ const DATA = {
      ],
      "if": "mode is destroy",
      "lines": [
-      172
+      312
+     ]
+    },
+    {
+     "t": "Check the pointers are gone",
+     "do": "The pointers /oecalc/dev/{api,ws,ai}-certificate-arn must all be gone (ParameterNotFound); one left fails the job.",
+     "steps": [
+      "Check the pointers (Terraform)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      317
+     ]
+    },
+    {
+     "t": "Delete own contract params",
+     "do": "Deletes the parameters under /oecalc/dev/dns-contract that carry the tag repo-name of this repository; any other parameter is kept with a warning.",
+     "steps": [
+      "Delete the contract parameters of this repository (Terraform)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      331
+     ]
+    },
+    {
+     "t": "Delete leftover certificates",
+     "do": "dev only: ACM certificates tagged with this repository and env-type dev that no stack removed are deleted when nothing uses them; a certificate still in use fails the job.",
+     "steps": [
+      "Delete leftover certificates (Terraform)"
+     ],
+     "if": "mode is destroy",
+     "lines": [
+      352
      ]
     },
     {
@@ -679,7 +1567,7 @@ const DATA = {
      ],
      "if": "mode is destroy",
      "lines": [
-      178
+      377
      ]
     }
    ]
@@ -688,8 +1576,8 @@ const DATA = {
    "file": "drift-check.yml",
    "job": "drift",
    "name": "Guards and login",
-   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
-   "summary": "Part 1 of the drift job: always checks out develop, then the same lock, configuration, login and account checks as the deployment.",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev)",
+   "summary": "Part 1 of the drift job: always checks out develop, then the same front checks as the deployment for dev.",
    "tasks": [
     {
      "t": "Check out develop",
@@ -698,96 +1586,200 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      43
+      40
      ]
     },
     {
-     "t": "Check IaC tool lock",
-     "do": "Only IAC_TOOL terraform (or unset) continues; cloudformation stops the job: the drift check is for Terraform deployments only.",
+     "t": "Check branch matches env",
+     "do": "The ref passed is always refs/heads/develop, so this check passes for every run.",
      "steps": [
-      "Check the IaC tool of the environment"
+      "Front checks"
      ],
      "lines": [
-      50
+      46
+     ]
+    },
+    {
+     "t": "Resolve the IaC tool",
+     "do": "Reads the GitHub environment variable IAC_TOOL: cloudformation runs the CloudFormation steps, terraform or unset the Terraform steps; any other value stops the job.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      46
      ]
     },
     {
      "t": "Check configuration",
-     "do": "Same checks as the deployment for dev: region, zone, three secrets, at least one API_WEIGHT_*, region equal to env.hcl.",
+     "do": "AWS_REGION and the secrets ROLE_ARN and AWS_ACCOUNT_ID must be set, and SUPPORT_EMAIL (alarm notifications); aws/cloudformation/parameters/<env>-<AWS_REGION>.json must exist. Nothing is called in AWS yet.",
      "steps": [
-      "Validate environment configuration"
+      "Front checks"
      ],
      "lines": [
-      63
+      46
+     ]
+    },
+    {
+     "t": "Check hosts are subdomains",
+     "do": "Sets up Python 3.14, then aws/scripts/edge_inputs.py checks that api (and ws, ai when switched on in the parameters file) are lowercase subdomains of the web domain.",
+     "steps": [
+      "Front checks"
+     ],
+     "lines": [
+      46
      ]
     },
     {
      "t": "Log in to AWS (OIDC)",
-     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC (short-lived credentials, region AWS_REGION).",
+     "do": "Assumes the role in the ROLE_ARN secret through GitHub OIDC, 3600-second session, region AWS_REGION.",
      "steps": [
-      "Configure AWS Credentials"
+      "Front checks"
      ],
      "lines": [
-      95
+      46
      ]
     },
     {
      "t": "Verify target account",
-     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret; otherwise the job stops.",
+     "do": "aws sts get-caller-identity must return the account in the AWS_ACCOUNT_ID secret (masked in the log); otherwise the job stops before any write.",
      "steps": [
-      "Verify target AWS account"
+      "Front checks"
      ],
      "lines": [
-      102
+      46
      ]
     }
    ]
   },
-  "f_plan": {
+  "f_cfn": {
    "file": "drift-check.yml",
    "job": "drift",
-   "name": "Plan only, never apply",
-   "meta": "ubuntu-latest, environment: dev, concurrency deploy-dev (shared with Deploy DEV)",
-   "summary": "Part 2: one plan with -detailed-exitcode, classified in the summary. The job fails on drift or on a plan error, so GitHub notifies the owner.",
+   "name": "CloudFormation: drift",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev)",
+   "summary": "Part 2 (IAC_TOOL cloudformation), read only: stack drift, the DNS contract against the current inputs, and the alarm dimensions against the pointers. Both comparisons run even when an earlier step failed.",
    "tasks": [
+    {
+     "t": "Read the dev parameters",
+     "do": "parameters/certificates-dev-us-east-2.json: hosts, web domain, ws and ai switches.",
+     "steps": [
+      "Read the dev parameters"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      61
+     ]
+    },
+    {
+     "t": "Detect stack drift",
+     "do": "detect-stack-drift on the certificates stack, the root stack and every nested stack (bounded polling); any stack not IN_SYNC fails the step.",
+     "steps": [
+      "Detect stack drift"
+     ],
+     "if": "IAC_TOOL is cloudformation",
+     "lines": [
+      83
+     ]
+    },
+    {
+     "t": "Compare the DNS contract",
+     "do": "cert_gate.py locate, then contract_publisher.py diff: exit code 2 when the published contract differs from what the current inputs would publish.",
+     "steps": [
+      "Compare the DNS contract"
+     ],
+     "if": "IAC_TOOL is cloudformation, not cancelled",
+     "always": true,
+     "lines": [
+      117
+     ]
+    },
+    {
+     "t": "Compare alarm dimensions",
+     "do": "The CertificateArn dimension of every 30 and 7 day alarm must be the certificate its pointer names (masked).",
+     "steps": [
+      "Compare alarm dimensions with the certificate pointers"
+     ],
+     "if": "IAC_TOOL is cloudformation, not cancelled",
+     "always": true,
+     "lines": [
+      146
+     ]
+    }
+   ]
+  },
+  "f_tf": {
+   "file": "drift-check.yml",
+   "job": "drift",
+   "name": "Terraform: drift",
+   "meta": "ubuntu-latest, environment: dev, concurrency iac-dev (shared with every workflow of dev)",
+   "summary": "Part 2 (IAC_TOOL terraform or unset): plans of both units with -detailed-exitcode, never an apply, and the same contract comparison.",
+   "tasks": [
+    {
+     "t": "Read the configuration",
+     "do": "AWS_REGION must equal env.hcl; web domain and ws switch from env.hcl.",
+     "steps": [
+      "Read the Terraform configuration"
+     ],
+     "if": "IAC_TOOL is terraform or unset",
+     "lines": [
+      173
+     ]
+    },
     {
      "t": "Set up Terraform, Terragrunt",
      "do": "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS.",
      "steps": [
       "Setup IaC Tooling"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      112
+      198
      ]
     },
     {
-     "t": "Plan (detailed exit code)",
-     "do": "terragrunt plan -detailed-exitcode -lock=false; exit code 0 no changes, 2 changes, other error. The step itself always passes.",
+     "t": "Plan both units",
+     "do": "terragrunt plan -detailed-exitcode -lock=false for certificates, then api-hostname; 0 no changes, 2 changes, other error. The step itself always passes.",
      "steps": [
-      "Terragrunt Plan (detailed exit code)"
+      "Terragrunt plans (detailed exit code)"
      ],
+     "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      120
+      208
      ]
     },
     {
-     "t": "Classify in the summary",
-     "do": "0: no drift. 2: plan_guard.py summary classifies backend retired, backend new, weights changed, other drift. Other: the error lines (for example the weights guard).",
+     "t": "Write the summary",
+     "do": "Per unit: no drift, the changed addresses (run Certificates DEV or Deploy DEV after review), or the error lines.",
      "steps": [
       "Summary of the drift"
      ],
+     "if": "IAC_TOOL is terraform or unset, not cancelled",
+     "always": true,
      "lines": [
-      130
+      222
+     ]
+    },
+    {
+     "t": "Compare the DNS contract",
+     "do": "ARNs from the outputs of the certificates unit, cert_gate.py locate, then contract_publisher.py diff (exit code 2 = difference).",
+     "steps": [
+      "Compare the DNS contract (Terraform)"
+     ],
+     "if": "IAC_TOOL is terraform or unset, not cancelled",
+     "always": true,
+     "lines": [
+      255
      ]
     },
     {
      "t": "Fail on drift or error",
-     "do": "Exit code 2 or any error fails the job; 0 passes.",
+     "do": "Exit code 2 or any error of either plan fails the job; 0 for both passes. Runs unless the run was cancelled.",
      "steps": [
       "Fail when there is drift or an error"
      ],
+     "if": "IAC_TOOL is terraform or unset, not cancelled",
+     "always": true,
      "lines": [
-      157
+      288
      ]
     }
    ]
@@ -799,7 +1791,7 @@ const DATA = {
    "group": "Pull requests (CI)",
    "title": "Pull request, all green",
    "desc": "A pull request to develop or main. ci.yml has no push trigger: a push to a feature branch starts nothing, and a push to develop or main starts CI only through the deploy workflows.",
-   "result": "All four gates green. Nothing is deployed.",
+   "result": "All six gates green. Nothing is deployed.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -821,15 +1813,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
@@ -839,7 +1843,7 @@ const DATA = {
    "group": "Pull requests (CI)",
    "title": "Unformatted Terraform",
    "desc": "A .tf file of the module is not formatted.",
-   "result": "The CI run is red; the other three jobs still finish.",
+   "result": "The CI run is red; the other five jobs still finish.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -864,15 +1868,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
@@ -907,15 +1923,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
@@ -924,7 +1952,7 @@ const DATA = {
    "id": "ci-val",
    "group": "Pull requests (CI)",
    "title": "Module does not validate",
-   "desc": "A Terraform error in aws/terraform/modules/api-hostname (unknown variable, bad reference).",
+   "desc": "A Terraform error in aws/terraform/modules/certificates or api-hostname (unknown variable, bad reference).",
    "result": "Red; the other jobs still finish.",
    "trigger": {
     "type": "pr",
@@ -950,24 +1978,36 @@ const DATA = {
      "note": "terraform validate fails."
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
   },
   {
-   "id": "ci-test",
+   "id": "ci-cfnlint",
    "group": "Pull requests (CI)",
-   "title": "A unit test fails",
-   "desc": "A plan guard rule changed without its test.",
+   "title": "A template does not lint",
+   "desc": "cfn-lint finds an error in template.yaml, a nested template or certificates.yaml.",
    "result": "Red; the other jobs still finish.",
    "trigger": {
     "type": "pr",
@@ -990,28 +2030,40 @@ const DATA = {
      "via": "ci.yml"
     },
     {
-     "id": "tst",
-     "stage": "ci_tests",
+     "id": "cfn",
+     "stage": "ci_cfn",
      "lane": 2,
      "via": "ci.yml",
      "outcome": "failed",
-     "failAt": 3,
-     "note": "pytest reports a failure."
+     "failAt": 2,
+     "note": "cfn-lint fails; the later checks of this job do not run."
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
   },
   {
-   "id": "ci-pip",
+   "id": "ci-route53",
    "group": "Pull requests (CI)",
-   "title": "Test tools cannot be installed",
-   "desc": "pip cannot download the pinned tools of scripts/requirements-dev.txt (for example the package index is unreachable).",
-   "result": "Red; no unit test runs. The other jobs still finish (the docs job fails the same way).",
+   "title": "A Route 53 or IAM reference",
+   "desc": "A template, the Terraform code, a workflow or an action gains a Route 53, hosted zone, IAM or RAM reference, or a script under aws/scripts changes records. Since spec 006 the DNS records belong to the DNS repository.",
+   "result": "Red; the matching lines are printed.",
    "trigger": {
     "type": "pr",
     "title": "Pull request",
@@ -1033,9 +2085,241 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "The grep finds a forbidden reference."
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-route53-probe",
+   "group": "Pull requests (CI)",
+   "title": "The Route 53 check misses a planted reference",
+   "desc": "A change to the search patterns or paths makes the check blind: one of the four references planted by the negative test is not found.",
+   "result": "Red before the real scan; the message names the planted file the check did not catch.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
      "lane": 2,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "The negative test fails."
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-actionlint",
+   "group": "Pull requests (CI)",
+   "title": "A workflow does not lint",
+   "desc": "actionlint finds an error in a workflow file (expression, unknown input, shell problem).",
+   "result": "Red; shellcheck does not run in this job. The other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "actionlint reports an error."
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "ci.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-test",
+   "group": "Pull requests (CI)",
+   "title": "A unit test fails",
+   "desc": "A rule of aws/scripts (plan guard, change-set guard, contract builder...) changed without its test.",
+   "result": "Red; the other jobs still finish.",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "ci.yml",
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "pytest reports a failure."
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "ci.yml"
+    }
+   ]
+  },
+  {
+   "id": "ci-pip",
+   "group": "Pull requests (CI)",
+   "title": "Test tools cannot be installed",
+   "desc": "pip cannot download the pinned tools of scripts/requirements-dev.txt (for example the package index is unreachable).",
+   "result": "Red; no unit test runs. The other jobs still finish (the docs and CloudFormation jobs fail the same way).",
+   "trigger": {
+    "type": "pr",
+    "title": "Pull request",
+    "ref": "to develop or main",
+    "inputs": [],
+    "entry": "ci.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "ci.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "ci.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 2,
@@ -1044,7 +2328,7 @@ const DATA = {
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml"
     }
    ]
@@ -1076,15 +2360,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 3,
@@ -1119,15 +2415,27 @@ const DATA = {
      "via": "ci.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml",
      "outcome": "failed",
      "failAt": 2,
@@ -1166,9 +2474,25 @@ const DATA = {
      "note": "Cancelled: a newer run of the same pull request started."
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "ci.yml",
+     "outcome": "canceled",
+     "note": "Cancelled: a newer run of the same pull request started."
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Cancelled: a newer run of the same pull request started."
@@ -1176,7 +2500,7 @@ const DATA = {
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "ci.yml",
      "outcome": "canceled",
      "note": "Cancelled: a newer run of the same pull request started."
@@ -1410,9 +2734,9 @@ const DATA = {
   {
    "id": "dev-cfn",
    "group": "Deploy DEV",
-   "title": "Manual run, dev is CloudFormation (today)",
-   "desc": "Today dev is deployed with CloudFormation from the owner's machine (stack oecalc-shared-api-hostname-dev) and IAC_TOOL is cloudformation in the dev GitHub environment. A manual run always reaches the deploy job.",
-   "result": "Red by design, before any AWS call. Nothing is planned or applied; dev is changed only with the local CloudFormation script.",
+   "title": "Manual run, CloudFormation (dev)",
+   "desc": "Run workflow of Deploy DEV from develop. IAC_TOOL is cloudformation for dev (PARITY-REPORT.md). The certificates were issued earlier by Certificates DEV.",
+   "result": "The root stack and its nested stacks are created or updated, and the alias records of the DNS contract are published. The DNS repository then applies them.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -1436,42 +2760,68 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "outcome": "failed",
-     "failAt": 2,
-     "note": "The IaC tool lock stops the job: IAC_TOOL is cloudformation."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
-     "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      2
+     ],
+     "note": "The guard finds no removal or replacement; the stack completes; changed alias records are written."
     }
    ]
   },
@@ -1479,7 +2829,7 @@ const DATA = {
    "id": "dev-push-ci",
    "group": "Deploy DEV",
    "title": "Push to develop: CI only (today)",
-   "desc": "A push to develop that changes the Terraform files or the workflows. DEPLOY_ON_PUSH is false, so the deploy job is skipped. Changes under aws/cloudformation, aws/scripts or docs only do not match the paths filter and start nothing.",
+   "desc": "A push to develop that changes aws/terraform, aws/cloudformation, aws/scripts or the workflows. DEPLOY_ON_PUSH is false, so the deploy job is skipped. Changes to docs only start nothing.",
    "result": "Green after CI; nothing is deployed. Run the workflow by hand to deploy.",
    "trigger": {
     "type": "push",
@@ -1504,15 +2854,27 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
@@ -1522,6 +2884,8 @@ const DATA = {
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
@@ -1530,11 +2894,22 @@ const DATA = {
      "note": "Skipped: on a push the deploy job runs only when the repository variable DEPLOY_ON_PUSH is 'true'."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
      "after": [
       "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "after": [
+      "dcc"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -1546,15 +2921,15 @@ const DATA = {
    "id": "dev-push",
    "group": "Deploy DEV",
    "title": "Push to develop, DEPLOY_ON_PUSH true",
-   "desc": "A push to develop that matches the paths filter while the repository variable DEPLOY_ON_PUSH is 'true' and IAC_TOOL is terraform or unset.",
-   "result": "dev is planned, checked by the guard and applied; the summary lists the weights.",
+   "desc": "A push to develop that matches the paths filter while the repository variable DEPLOY_ON_PUSH is 'true'.",
+   "result": "Same as the manual run: the stacks are updated and the alias records published.",
    "trigger": {
     "type": "push",
     "title": "Push to develop",
     "ref": "develop",
     "inputs": [
      "DEPLOY_ON_PUSH = true",
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1572,39 +2947,67 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
-     "note": "The plan has no delete or replacement; the same saved plan is applied."
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      2
+     ]
     }
    ]
   },
@@ -1612,14 +3015,14 @@ const DATA = {
    "id": "dev-weight",
    "group": "Deploy DEV",
    "title": "Manual run after a weight change",
-   "desc": "The owner changed API_WEIGHT_<NAME> in the dev environment and runs Deploy DEV by hand from develop (a weight is a variable, not a file, so no push happens).",
-   "result": "The weighted records are updated in place; the summary shows the new weights.",
+   "desc": "The owner changed API_WEIGHT_<NAME> in the dev environment and runs Deploy DEV by hand (a weight is a variable, not a file). Weights are not stack parameters.",
+   "result": "The change set has no changes; only the changed alias records of the contract are rewritten, with 'contract changed, apply the DNS repository' in the summary.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1637,39 +3040,70 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
-     "note": "Only in-place weight updates in the plan; the guard allows them."
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      1,
+      2,
+      3
+     ],
+     "note": "Empty change set: guard and execution are skipped; the publish rewrites the weighted alias records."
     }
    ]
   },
@@ -1677,14 +3111,14 @@ const DATA = {
    "id": "dev-retire",
    "group": "Deploy DEV",
    "title": "Retire a destroyed backend",
-   "desc": "A backend repository was destroyed, so its SSM registry parameters are gone and its weighted record must go.",
-   "result": "Green. The record is deleted and listed under Retired in the job summary.",
+   "desc": "A backend repository was destroyed, so its registry parameters under /oecalc/dev/api-backends are gone.",
+   "result": "Its alias-api-<name> record is deleted from the contract (a stale id of the alias kind); the DNS repository removes the DNS record when it applies the contract.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1702,54 +3136,461 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
-     "note": "The plan only deletes aws_route53_record.api[<name>] of a backend no longer published: the one delete the guard allows."
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      1,
+      2,
+      3
+     ],
+     "note": "No stack change; the publish deletes the stale alias id and rewrites the alias manifest."
+    }
+   ]
+  },
+  {
+   "id": "dev-nocert",
+   "group": "Deploy DEV",
+   "title": "Certificates not issued yet",
+   "desc": "Deploy DEV runs before Certificates DEV finished, or the DNS repository has not applied the validation records: a pointer is missing or its certificate is not ISSUED.",
+   "result": "Red before any write; the message says to run Certificates DEV and the DNS repository first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "cert_gate.py check stops the run."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-registry",
+   "group": "Deploy DEV",
+   "title": "Registry unreadable or invalid",
+   "desc": "The backend registry cannot be read, holds a malformed name or zone id, or every published backend has weight 0.",
+   "result": "Red; nothing written. Fix the registry or raise a weight, then run again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The registry check or the contract build stops the run."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-bucket",
+   "group": "Deploy DEV",
+   "title": "Packaging bucket not owned",
+   "desc": "The baseline packaging bucket does not exist in the account, or a bucket of that predictable name belongs to another account.",
+   "result": "Red before anything is uploaded; owner action: check the account baseline.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ],
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "head-bucket with the expected owner fails; nothing packaged."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "dev-rollback",
+   "group": "Deploy DEV",
+   "title": "First creation rolled back (dev)",
+   "desc": "The previous first creation of the root stack failed and left it in ROLLBACK_COMPLETE.",
+   "result": "dev deletes the empty stack and creates it again in the same run.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "note": "Mode recreate: the empty stack is deleted first."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      2
+     ]
     }
    ]
   },
   {
    "id": "dev-guard",
    "group": "Deploy DEV",
-   "title": "Guard refuses a delete",
-   "desc": "The plan deletes or replaces something else: the certificate, an alarm of 30 or 7 days, the subscription (a new SUPPORT_EMAIL replaces it) or a record that stays published.",
-   "result": "Red; nothing applied. The change needs a reviewed manual run outside the CI.",
+   "title": "Change-set guard refuses",
+   "desc": "The change set removes or replaces something (for example AiHostEnabled switched off removes the ai monitoring child stack), or modifies a child stack without a nested change set to review.",
+   "result": "Red with 'The change set cannot be approved: ...'; nothing executed. The refused change set is deleted; the change needs an owner action outside the workflow.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1767,50 +3608,270 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
      "outcome": "failed",
-     "failAt": 2,
-     "note": "plan_guard.py check refuses the plan; apply and summary do not run."
+     "failAt": 1,
+     "note": "changeset_guard.py refuses; the change set is deleted."
     }
    ]
   },
   {
-   "id": "dev-zero",
+   "id": "dev-stackfail",
    "group": "Deploy DEV",
-   "title": "Every weight is 0",
-   "desc": "Every published backend has weight 0 (for example after retiring the only backend with traffic).",
-   "result": "Red at plan time; nothing applied. Raise a remaining weight first.",
+   "title": "Stack update fails",
+   "desc": "The change set passes the guard but the execution ends in a failed or rolled-back status, or takes more than 40 minutes.",
+   "result": "Red; the first failed events are listed. The alias records are not published in this run.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      2
+     ],
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "The stack does not finish as CREATE_COMPLETE or UPDATE_COMPLETE."
+    }
+   ]
+  },
+  {
+   "id": "dev-empty",
+   "group": "Deploy DEV",
+   "title": "Empty registry, aliases published",
+   "desc": "Every backend was destroyed (registry empty) while the alias manifest still lists ids, and ALLOW_EMPTY_ALIASES is not 'true'.",
+   "result": "Red at the publish; nothing written, so a lost registry cannot remove the alias records. Set ALLOW_EMPTY_ALIASES to 'true' to remove them on purpose.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      1,
+      2,
+      3
+     ],
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "contract_publisher.py refuses the empty alias set."
+    }
+   ]
+  },
+  {
+   "id": "dev-tf",
+   "group": "Deploy DEV",
+   "title": "Manual run, Terraform",
+   "desc": "Run workflow of Deploy DEV while IAC_TOOL is terraform or unset (not the case for dev today). The certificates unit was applied earlier by Certificates DEV.",
+   "result": "The main unit is planned, guarded and applied; the alias records are published.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -1834,41 +3895,245 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ]
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dtc"
+     ],
+     "note": "The plan has no delete or replacement; the same saved plan is applied."
+    }
+   ]
+  },
+  {
+   "id": "dev-tf-guard",
+   "group": "Deploy DEV",
+   "title": "Plan guard refuses (Terraform)",
+   "desc": "The plan of the main unit deletes or replaces something, for example a new SUPPORT_EMAIL replaces the subscription.",
+   "result": "Red; nothing applied. The change needs a reviewed manual run outside the workflow.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "dtc",
+     "stage": "d_tf_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dg"
+     ]
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dtc"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "plan_guard.py check refuses the plan."
+    }
+   ]
+  },
+  {
+   "id": "dev-tool",
+   "group": "Deploy DEV",
+   "title": "IAC_TOOL has another value",
+   "desc": "IAC_TOOL of the dev environment is neither cloudformation, terraform nor empty (a typo).",
+   "result": "Red before AWS; the role is never assumed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = anything else"
+    ],
+    "entry": "deploy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The tool check stops the job."
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-dev.yml",
-     "outcome": "failed",
-     "failAt": 1,
-     "note": "The weights guard precondition of the module fails the plan."
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
@@ -1876,14 +4141,14 @@ const DATA = {
    "id": "dev-conf",
    "group": "Deploy DEV",
    "title": "Missing configuration",
-   "desc": "A variable, a secret or every API_WEIGHT_* is missing in the dev environment, or AWS_REGION differs from env.hcl.",
+   "desc": "AWS_REGION, ROLE_ARN, AWS_ACCOUNT_ID or SUPPORT_EMAIL is missing in the dev environment, or there is no parameters file for that region.",
    "result": "Red before AWS; the missing names are printed.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1901,42 +4166,67 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "failed",
      "failAt": 3,
      "note": "The configuration check lists what is missing."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
@@ -1945,13 +4235,13 @@ const DATA = {
    "group": "Deploy DEV",
    "title": "Wrong AWS account",
    "desc": "The ROLE_ARN secret points to a role in another account.",
-   "result": "Red; nothing planned.",
+   "result": "Red; nothing written.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -1969,42 +4259,67 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "failed",
-     "failAt": 5,
+     "failAt": 6,
      "note": "The caller account differs from AWS_ACCOUNT_ID."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
@@ -2019,7 +4334,7 @@ const DATA = {
     "title": "Run workflow",
     "ref": "feature branch",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2037,42 +4352,67 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "failed",
      "failAt": 1,
      "note": "Only develop may deploy dev."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
+     "via": "deploy-dev.yml",
      "after": [
       "dg"
      ],
-     "via": "deploy-dev.yml",
      "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-dev.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
@@ -2088,7 +4428,7 @@ const DATA = {
     "ref": "develop",
     "inputs": [
      "DEPLOY_ON_PUSH = true",
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "deploy-dev.yml"
    },
@@ -2109,15 +4449,27 @@ const DATA = {
      "via": "deploy-dev.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-dev.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-dev.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-dev.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-dev.yml"
     },
     {
@@ -2127,6 +4479,8 @@ const DATA = {
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
@@ -2135,11 +4489,22 @@ const DATA = {
      "note": "Skipped: deploy needs ci, and a CI job failed."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dcc",
+     "stage": "d_cfn_chk",
      "lane": 0,
      "after": [
       "dg"
+     ],
+     "via": "deploy-dev.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "after": [
+      "dcc"
      ],
      "via": "deploy-dev.yml",
      "outcome": "skipped",
@@ -2151,7 +4516,7 @@ const DATA = {
    "id": "prod-push-ci",
    "group": "Deploy PROD",
    "title": "Push to main: CI only (today)",
-   "desc": "A merge to main that changes the Terraform files or the workflows. DEPLOY_ON_PUSH is false, so the deploy job is skipped.",
+   "desc": "A merge to main that matches the paths filter. DEPLOY_ON_PUSH is false, so the deploy job is skipped.",
    "result": "Green after CI; prod is not touched. Run Deploy PROD by hand from main to deploy.",
    "trigger": {
     "type": "push",
@@ -2176,15 +4541,27 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-prod.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-prod.yml"
     },
     {
@@ -2194,6 +4571,8 @@ const DATA = {
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
@@ -2202,11 +4581,22 @@ const DATA = {
      "note": "Skipped: on a push the deploy job runs only when the repository variable DEPLOY_ON_PUSH is 'true'."
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
      "after": [
       "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "after": [
+      "dtc"
      ],
      "via": "deploy-prod.yml",
      "outcome": "skipped",
@@ -2215,17 +4605,18 @@ const DATA = {
    ]
   },
   {
-   "id": "prod-run",
+   "id": "prod-tf",
    "group": "Deploy PROD",
-   "title": "Manual run from main, approved",
-   "desc": "Run workflow of Deploy PROD from main (a push deploys only when DEPLOY_ON_PUSH is 'true'). prod has never been deployed: the README asks for a read-only listing of the old state key before the first run (a manual check, not in the YAML).",
-   "result": "prod is planned, guarded and applied with Terraform.",
+   "title": "Manual run from main, Terraform",
+   "desc": "Run workflow of Deploy PROD from main with IAC_TOOL unset or terraform. Which tool prod will use is not written in the repository; unset means terraform.",
+   "result": "The main unit of prod is planned, guarded and applied; the alias records are published.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "main",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = terraform (or unset)",
+     "IAC_TOOL of prod: not in the repository"
     ],
     "entry": "deploy-prod.yml"
    },
@@ -2243,40 +4634,255 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-prod.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-prod.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-prod.yml",
-     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "dg"
+     ]
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "dtc"
+     ],
+     "note": "The same saved plan is applied after the guard."
+    }
+   ]
+  },
+  {
+   "id": "prod-cfn",
+   "group": "Deploy PROD",
+   "title": "Manual run from main, CloudFormation",
+   "desc": "Run workflow of Deploy PROD from main with IAC_TOOL cloudformation. prod has no ws and no ai host, so only the api monitoring child stack exists.",
+   "result": "The root stack of prod is created or updated and the alias records are published.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = cloudformation",
+     "IAC_TOOL of prod: not in the repository"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "dg"
      ],
+     "skip": [
+      5
+     ]
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
      "via": "deploy-prod.yml",
-     "note": "The same saved plan is applied after the guard."
+     "after": [
+      "dcc"
+     ],
+     "skip": [
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "id": "prod-rollback",
+   "group": "Deploy PROD",
+   "title": "First creation rolled back (prod)",
+   "desc": "The first creation of the prod root stack was rolled back (ROLLBACK_COMPLETE).",
+   "result": "Red: prod never deletes a stack by itself. Owner action: check it holds no resources, delete it, run again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = cloudformation",
+     "IAC_TOOL of prod: not in the repository"
+    ],
+    "entry": "deploy-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "iac",
+     "stage": "ci_iac",
+     "lane": 0,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "val",
+     "stage": "ci_validate",
+     "lane": 1,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "tst",
+     "stage": "ci_tests",
+     "lane": 4,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "docs",
+     "stage": "ci_docs",
+     "lane": 5,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "dg",
+     "stage": "d_guard",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "iac",
+      "val",
+      "cfn",
+      "wf",
+      "tst",
+      "docs"
+     ],
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
+    },
+    {
+     "id": "dcc",
+     "stage": "d_cfn_chk",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "dg"
+     ],
+     "skip": [
+      5
+     ],
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "ROLLBACK_COMPLETE stops prod."
+    },
+    {
+     "id": "dcr",
+     "stage": "d_cfn_run",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "dcc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
@@ -2309,15 +4915,27 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-prod.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-prod.yml"
     },
     {
@@ -2327,20 +4945,33 @@ const DATA = {
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
      "via": "deploy-prod.yml",
-     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
      "outcome": "rejected",
-     "note": "The reviewer rejects the deployment: the job never starts."
+     "note": "The reviewer rejects the deployment: the job never starts.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
      "after": [
       "dg"
+     ],
+     "via": "deploy-prod.yml",
+     "outcome": "skipped",
+     "note": "Never starts."
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "after": [
+      "dtc"
      ],
      "via": "deploy-prod.yml",
      "outcome": "skipped",
@@ -2352,7 +4983,7 @@ const DATA = {
    "id": "prod-guard",
    "group": "Deploy PROD",
    "title": "prod plan refused by the guard",
-   "desc": "The prod plan deletes or replaces a protected resource.",
+   "desc": "The prod plan of the main unit deletes or replaces a resource.",
    "result": "Red; nothing applied in prod.",
    "trigger": {
     "type": "manual",
@@ -2377,41 +5008,64 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-prod.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-prod.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-prod.yml",
-     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
-     "note": "Branch, IaC tool, configuration and account checks pass."
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "dg"
-     ],
+     ]
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
      "via": "deploy-prod.yml",
+     "after": [
+      "dtc"
+     ],
      "outcome": "failed",
-     "failAt": 2,
+     "failAt": 1,
      "note": "plan_guard.py check refuses the plan."
     }
    ]
@@ -2445,52 +5099,563 @@ const DATA = {
      "via": "deploy-prod.yml"
     },
     {
+     "id": "cfn",
+     "stage": "ci_cfn",
+     "lane": 2,
+     "via": "deploy-prod.yml"
+    },
+    {
+     "id": "wf",
+     "stage": "ci_wf",
+     "lane": 3,
+     "via": "deploy-prod.yml"
+    },
+    {
      "id": "tst",
      "stage": "ci_tests",
-     "lane": 2,
+     "lane": 4,
      "via": "deploy-prod.yml"
     },
     {
      "id": "docs",
      "stage": "ci_docs",
-     "lane": 3,
+     "lane": 5,
      "via": "deploy-prod.yml"
     },
     {
      "id": "dg",
      "stage": "d_guard",
      "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "iac",
       "val",
+      "cfn",
+      "wf",
       "tst",
       "docs"
      ],
-     "via": "deploy-prod.yml",
-     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)",
      "outcome": "failed",
      "failAt": 1,
-     "note": "Only main may deploy prod."
+     "note": "Only main may deploy prod.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
     },
     {
-     "id": "da",
-     "stage": "d_apply",
+     "id": "dtc",
+     "stage": "d_tf_chk",
      "lane": 0,
+     "via": "deploy-prod.yml",
      "after": [
       "dg"
      ],
-     "via": "deploy-prod.yml",
      "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "dtr",
+     "stage": "d_tf_run",
+     "lane": 0,
+     "via": "deploy-prod.yml",
+     "after": [
+      "dtc"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
     }
    ]
   },
   {
-   "id": "x-cfn",
+   "id": "cert-cfn",
+   "group": "Certificates DEV",
+   "title": "Certificates issued (CloudFormation)",
+   "desc": "Run Certificates DEV by hand. The change set creates the certificates; the validation records are published; the owner applies the DNS repository while the job waits.",
+   "result": "Green: certificates ISSUED, the stack complete, the pointers /oecalc/dev/{api,ws,ai}-certificate-arn exist. The summary says 'run Deploy DEV now'.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2,
+      5
+     ]
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cc1"
+     ],
+     "note": "The DNS repository applied the validation records in time; the pointers exist."
+    }
+   ]
+  },
+  {
+   "id": "cert-timeout",
+   "group": "Certificates DEV",
+   "title": "Still pending after the wait",
+   "desc": "The DNS repository was not applied within CERT_WAIT_MINUTES (default 45). The validation records are in the job summary and in the contract.",
+   "result": "Red, naming the pending host and its record. Apply the DNS repository, then run Certificates DEV again: the stack keeps working meanwhile.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2,
+      5
+     ]
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cc1"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "cert_gate.py wait times out."
+    }
+   ]
+  },
+  {
+   "id": "cert-resume",
+   "group": "Certificates DEV",
+   "title": "Previous run still in progress",
+   "desc": "Certificates DEV runs again while the stack of an earlier run is still in progress (waiting for validation).",
+   "result": "No new change set: the job publishes the records again and waits for the same stack.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2,
+      3,
+      4,
+      5,
+      6
+     ],
+     "note": "Mode resume: no change set is created or executed."
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cc1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cert-guard",
+   "group": "Certificates DEV",
+   "title": "Certificate replacement refused",
+   "desc": "A template change would replace a certificate (for example a new key algorithm) or remove one (a host switched off).",
+   "result": "Red; nothing executed and the change set is deleted.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2
+     ],
+     "outcome": "failed",
+     "failAt": 4,
+     "note": "changeset_guard.py --mode certificates refuses."
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cc1"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "cert-prod",
+   "group": "Certificates PROD",
+   "title": "prod first run, approved",
+   "desc": "Run Certificates PROD from main. prod has only the api certificate (ws and ai switched off).",
+   "result": "Green once the DNS repository has applied the validation record of api.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = cloudformation",
+     "IAC_TOOL of prod: not in the repository"
+    ],
+    "entry": "certificates-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of certificates-prod.yml says it should have them)"
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2,
+      5
+     ]
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "after": [
+      "cc1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cert-prod-rollback",
+   "group": "Certificates PROD",
+   "title": "prod stack rolled back",
+   "desc": "The first creation of the prod certificates stack was rolled back (ROLLBACK_COMPLETE).",
+   "result": "Red; owner action: check the stack holds nothing, delete it, run again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "main",
+    "inputs": [
+     "IAC_TOOL = cloudformation",
+     "IAC_TOOL of prod: not in the repository"
+    ],
+    "entry": "certificates-prod.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass.",
+     "approval": "Required reviewers of the prod environment, if they are configured (the comment of certificates-prod.yml says it should have them)"
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "after": [
+      "cg"
+     ],
+     "skip": [
+      2,
+      5
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "ROLLBACK_COMPLETE stops prod."
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-prod.yml",
+     "after": [
+      "cc1"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "cert-tf",
+   "group": "Certificates DEV",
+   "title": "Certificates issued (Terraform)",
+   "desc": "Run Certificates DEV while IAC_TOOL is terraform or unset (not the case for dev today). Two applies in one job: the certificates first, then the full unit.",
+   "result": "Green: api and ws certificates ISSUED and their pointers created. Terraform has no ai host (deviation D1).",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "ct1",
+     "stage": "c_tf1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ]
+    },
+    {
+     "id": "ct2",
+     "stage": "c_tf2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "ct1"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "cert-tf-timeout",
+   "group": "Certificates DEV",
+   "title": "Terraform apply waits too long",
+   "desc": "The validation records are not applied by the DNS repository before CERT_WAIT_MINUTES (at most 40 minutes in this step).",
+   "result": "Red with the same advice: apply the DNS repository, then run again.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "IAC_TOOL = terraform (or unset)"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "note": "Branch, tool, configuration, hosts and account checks pass."
+    },
+    {
+     "id": "ct1",
+     "stage": "c_tf1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ]
+    },
+    {
+     "id": "ct2",
+     "stage": "c_tf2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "ct1"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "The apply is interrupted after CERT_WAIT_MINUTES."
+    }
+   ]
+  },
+  {
+   "id": "cert-branch",
+   "group": "Certificates DEV",
+   "title": "Run from another branch",
+   "desc": "Run Certificates DEV from a feature branch.",
+   "result": "Red at the branch check; the role is never assumed.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "feature branch",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "certificates-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "cg",
+     "stage": "c_guard",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "Only develop may run dev."
+    },
+    {
+     "id": "cc1",
+     "stage": "c_cfn1",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cg"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    },
+    {
+     "id": "cc2",
+     "stage": "c_cfn2",
+     "lane": 0,
+     "via": "certificates-dev.yml",
+     "after": [
+      "cc1"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "x-cfn-plan",
    "group": "Destroy DEV",
-   "title": "dev owned by CloudFormation (today)",
-   "desc": "The workflow is run while IAC_TOOL is cloudformation, which is the case today.",
-   "result": "Red before AWS; the stack is destroyed only with the local destroy script.",
+   "title": "Mode plan, CloudFormation",
+   "desc": "The first, safe run: lists what would be deleted (root stack with its nested stacks, certificates stack, contract parameters).",
+   "result": "Green; nothing destroyed. The summary lists the resources by logical id and type.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = plan",
+     "confirm = (empty)",
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, branch, tool, configuration and account checks pass."
+    },
+    {
+     "id": "xc",
+     "stage": "x_cfn",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "skip": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ],
+     "note": "Every delete step and the final check are skipped in mode plan."
+    }
+   ]
+  },
+  {
+   "id": "x-cfn-destroy",
+   "group": "Destroy DEV",
+   "title": "Mode destroy, CloudFormation",
+   "desc": "No backend publishes its target any more and the repository name is typed in confirm.",
+   "result": "Both stacks are deleted, the pointers are gone, the contract parameters of this repository are deleted, and the read-only check finds nothing left. DNS records stay with the DNS repository.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -2508,29 +5673,143 @@ const DATA = {
      "stage": "x_guard",
      "lane": 0,
      "via": "destroy-dev.yml",
-     "outcome": "failed",
-     "failAt": 2,
-     "note": "The IaC tool lock stops the job."
+     "note": "Request, branch, tool, configuration and account checks pass."
     },
     {
-     "id": "xr",
-     "stage": "x_run",
+     "id": "xc",
+     "stage": "x_cfn",
      "lane": 0,
+     "via": "destroy-dev.yml",
      "after": [
       "xg"
-     ],
-     "via": "destroy-dev.yml",
-     "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     ]
     }
    ]
   },
   {
-   "id": "x-plan",
+   "id": "x-cfn-backend",
    "group": "Destroy DEV",
-   "title": "Mode plan (default)",
-   "desc": "The first, safe run: shows what Terragrunt would destroy.",
-   "result": "Green; nothing destroyed. The summary lists the resources.",
+   "title": "A backend is still published",
+   "desc": "Mode destroy while a backend (ecs, sls...) still publishes under /oecalc/dev/api-backends.",
+   "result": "Red; nothing destroyed. Destroy the backends first.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, branch, tool, configuration and account checks pass."
+    },
+    {
+     "id": "xc",
+     "stage": "x_cfn",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "failed",
+     "failAt": 0,
+     "note": "Destroy the backends first, then run again."
+    }
+   ]
+  },
+  {
+   "id": "x-cfn-inuse",
+   "group": "Destroy DEV",
+   "title": "Leftover certificate in use",
+   "desc": "After both stacks are gone, a certificate of this repository that no stack removed is still attached to a custom domain.",
+   "result": "Red; that certificate is kept and named. The read-only check does not run.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = repository name",
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "note": "Request, branch, tool, configuration and account checks pass."
+    },
+    {
+     "id": "xc",
+     "stage": "x_cfn",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "failed",
+     "failAt": 6,
+     "note": "A leftover certificate is in use."
+    }
+   ]
+  },
+  {
+   "id": "x-confirm",
+   "group": "Destroy DEV",
+   "title": "Wrong confirmation text",
+   "desc": "Mode destroy with a confirm that is not the repository name.",
+   "result": "Red before AWS.",
+   "trigger": {
+    "type": "manual",
+    "title": "Run workflow",
+    "ref": "develop",
+    "inputs": [
+     "mode = destroy",
+     "confirm = anything else",
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "destroy-dev.yml"
+   },
+   "stages": [
+    {
+     "id": "xg",
+     "stage": "x_guard",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "The request check refuses the confirmation."
+    },
+    {
+     "id": "xc",
+     "stage": "x_cfn",
+     "lane": 0,
+     "via": "destroy-dev.yml",
+     "after": [
+      "xg"
+     ],
+     "outcome": "skipped",
+     "note": "Never starts: an earlier part of the same job failed."
+    }
+   ]
+  },
+  {
+   "id": "x-tf-plan",
+   "group": "Destroy DEV",
+   "title": "Mode plan, Terraform",
+   "desc": "IAC_TOOL is terraform or unset: Terragrunt plans the destruction of both units.",
+   "result": "Green; nothing destroyed. The summary lists the plan lines per unit.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -2548,30 +5827,33 @@ const DATA = {
      "stage": "x_guard",
      "lane": 0,
      "via": "destroy-dev.yml",
-     "note": "Request, lock, configuration and account checks pass."
+     "note": "Request, branch, tool, configuration and account checks pass."
     },
     {
-     "id": "xr",
-     "stage": "x_run",
+     "id": "xt",
+     "stage": "x_tf",
      "lane": 0,
+     "via": "destroy-dev.yml",
      "after": [
       "xg"
      ],
-     "via": "destroy-dev.yml",
      "skip": [
       4,
-      5
+      5,
+      6,
+      7,
+      8
      ],
-     "note": "Destroy and the final check are skipped in mode plan."
+     "note": "Destroy and the later steps are skipped in mode plan."
     }
    ]
   },
   {
-   "id": "x-destroy",
+   "id": "x-tf-destroy",
    "group": "Destroy DEV",
-   "title": "Mode destroy, confirmed",
-   "desc": "No backend publishes its target any more and the repository name is typed in confirm.",
-   "result": "dev of this repository is destroyed and the read-only check finds nothing left.",
+   "title": "Mode destroy, Terraform",
+   "desc": "IAC_TOOL is terraform or unset, nothing published, confirmation typed.",
+   "result": "Main unit, then certificates unit destroyed; pointers gone, own contract parameters deleted, nothing left.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
@@ -2589,96 +5871,16 @@ const DATA = {
      "stage": "x_guard",
      "lane": 0,
      "via": "destroy-dev.yml",
-     "note": "Request, lock, configuration and account checks pass."
+     "note": "Request, branch, tool, configuration and account checks pass."
     },
     {
-     "id": "xr",
-     "stage": "x_run",
+     "id": "xt",
+     "stage": "x_tf",
      "lane": 0,
+     "via": "destroy-dev.yml",
      "after": [
       "xg"
-     ],
-     "via": "destroy-dev.yml",
-     "note": "Destroy, then post_destroy_check.py finds nothing."
-    }
-   ]
-  },
-  {
-   "id": "x-confirm",
-   "group": "Destroy DEV",
-   "title": "Wrong confirmation text",
-   "desc": "Mode destroy with a confirm that is not the repository name.",
-   "result": "Red before AWS.",
-   "trigger": {
-    "type": "manual",
-    "title": "Run workflow",
-    "ref": "develop",
-    "inputs": [
-     "mode = destroy",
-     "confirm = anything else",
-     "IAC_TOOL = terraform (or unset)"
-    ],
-    "entry": "destroy-dev.yml"
-   },
-   "stages": [
-    {
-     "id": "xg",
-     "stage": "x_guard",
-     "lane": 0,
-     "via": "destroy-dev.yml",
-     "outcome": "failed",
-     "failAt": 1,
-     "note": "The request check refuses the confirmation."
-    },
-    {
-     "id": "xr",
-     "stage": "x_run",
-     "lane": 0,
-     "after": [
-      "xg"
-     ],
-     "via": "destroy-dev.yml",
-     "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
-    }
-   ]
-  },
-  {
-   "id": "x-backend",
-   "group": "Destroy DEV",
-   "title": "A backend is still published",
-   "desc": "Mode destroy while a backend (ecs, sls...) still publishes under /oecalc/dev/api-backends.",
-   "result": "Red; nothing destroyed. Destroy the backends first.",
-   "trigger": {
-    "type": "manual",
-    "title": "Run workflow",
-    "ref": "develop",
-    "inputs": [
-     "mode = destroy",
-     "confirm = repository name",
-     "IAC_TOOL = terraform (or unset)"
-    ],
-    "entry": "destroy-dev.yml"
-   },
-   "stages": [
-    {
-     "id": "xg",
-     "stage": "x_guard",
-     "lane": 0,
-     "via": "destroy-dev.yml",
-     "note": "Request, lock, configuration and account checks pass."
-    },
-    {
-     "id": "xr",
-     "stage": "x_run",
-     "lane": 0,
-     "after": [
-      "xg"
-     ],
-     "via": "destroy-dev.yml",
-     "outcome": "failed",
-     "failAt": 1,
-     "note": "Destroy the backends first, then run again."
+     ]
     }
    ]
   },
@@ -2705,28 +5907,28 @@ const DATA = {
      "stage": "x_guard",
      "lane": 0,
      "via": "destroy-dev.yml",
-     "note": "Request, lock, configuration and account checks pass."
+     "note": "Request, branch, tool, configuration and account checks pass."
     },
     {
-     "id": "xr",
-     "stage": "x_run",
+     "id": "xt",
+     "stage": "x_tf",
      "lane": 0,
+     "via": "destroy-dev.yml",
      "after": [
       "xg"
      ],
-     "via": "destroy-dev.yml",
      "outcome": "failed",
-     "failAt": 5,
+     "failAt": 8,
      "note": "post_destroy_check.py exits 1."
     }
    ]
   },
   {
-   "id": "f-cfn",
+   "id": "f-cfn-none",
    "group": "Drift check DEV",
-   "title": "dev owned by CloudFormation (today)",
-   "desc": "The daily run while IAC_TOOL is cloudformation, which is the case today.",
-   "result": "Red every day by design; GitHub notifies the owner. It does not check the CloudFormation stack.",
+   "title": "No drift (CloudFormation, dev)",
+   "desc": "The daily run while dev is owned by CloudFormation. Every stack is IN_SYNC, the contract matches and every alarm watches its pointer's certificate.",
+   "result": "Green.",
    "trigger": {
     "type": "schedule",
     "title": "Daily 06:17 UTC",
@@ -2742,28 +5944,136 @@ const DATA = {
      "stage": "f_guard",
      "lane": 0,
      "via": "drift-check.yml",
-     "outcome": "failed",
-     "failAt": 1,
-     "note": "The IaC tool lock stops the job."
+     "note": "Front checks pass; the code planned is always develop."
     },
     {
-     "id": "fp",
-     "stage": "f_plan",
+     "id": "fc",
+     "stage": "f_cfn",
      "lane": 0,
+     "via": "drift-check.yml",
      "after": [
       "fg"
      ],
-     "via": "drift-check.yml",
-     "outcome": "skipped",
-     "note": "Never starts: part 1 of the same job failed."
+     "note": "Nothing differs."
     }
    ]
   },
   {
-   "id": "f-none",
+   "id": "f-cfn-stack",
    "group": "Drift check DEV",
-   "title": "No drift",
-   "desc": "Terraform owns dev and the plan is empty.",
+   "title": "Stack drift found",
+   "desc": "A resource of the certificates, root or a nested stack was changed outside CloudFormation.",
+   "result": "Red; the summary shows the drift status of each stack. The contract and alarm comparisons still run and report too.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Front checks pass; the code planned is always develop."
+    },
+    {
+     "id": "fc",
+     "stage": "f_cfn",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "after": [
+      "fg"
+     ],
+     "outcome": "failed",
+     "failAt": 1,
+     "note": "A stack is not IN_SYNC."
+    }
+   ]
+  },
+  {
+   "id": "f-cfn-contract",
+   "group": "Drift check DEV",
+   "title": "Published contract differs",
+   "desc": "The contract in SSM is not what the current inputs would publish (a weight, a backend target or a certificate changed since the last run).",
+   "result": "Red; the summary lists the differences and says to run Certificates DEV or Deploy DEV.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Front checks pass; the code planned is always develop."
+    },
+    {
+     "id": "fc",
+     "stage": "f_cfn",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "after": [
+      "fg"
+     ],
+     "outcome": "failed",
+     "failAt": 2,
+     "note": "contract_publisher.py diff exits 2; the alarm comparison still runs."
+    }
+   ]
+  },
+  {
+   "id": "f-cfn-alarm",
+   "group": "Drift check DEV",
+   "title": "Alarm watches another certificate",
+   "desc": "An expiry alarm's CertificateArn dimension is not the certificate its pointer names (for example new certificates, Deploy DEV not run yet).",
+   "result": "Red; the summary names the alarm.",
+   "trigger": {
+    "type": "schedule",
+    "title": "Daily 06:17 UTC",
+    "ref": "develop (always checked out)",
+    "inputs": [
+     "IAC_TOOL = cloudformation"
+    ],
+    "entry": "drift-check.yml"
+   },
+   "stages": [
+    {
+     "id": "fg",
+     "stage": "f_guard",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "note": "Front checks pass; the code planned is always develop."
+    },
+    {
+     "id": "fc",
+     "stage": "f_cfn",
+     "lane": 0,
+     "via": "drift-check.yml",
+     "after": [
+      "fg"
+     ],
+     "outcome": "failed",
+     "failAt": 3,
+     "note": "Alarm dimension and pointer differ."
+    }
+   ]
+  },
+  {
+   "id": "f-tf-none",
+   "group": "Drift check DEV",
+   "title": "No drift (Terraform)",
+   "desc": "IAC_TOOL is terraform or unset and both plans are empty.",
    "result": "Green.",
    "trigger": {
     "type": "schedule",
@@ -2780,26 +6090,26 @@ const DATA = {
      "stage": "f_guard",
      "lane": 0,
      "via": "drift-check.yml",
-     "note": "Lock, configuration and account checks pass."
+     "note": "Front checks pass; the code planned is always develop."
     },
     {
-     "id": "fp",
-     "stage": "f_plan",
+     "id": "ft",
+     "stage": "f_tf",
      "lane": 0,
+     "via": "drift-check.yml",
      "after": [
       "fg"
      ],
-     "via": "drift-check.yml",
-     "note": "Exit code 0: no drift."
+     "note": "Exit code 0 for both units; the contract matches."
     }
    ]
   },
   {
-   "id": "f-drift",
+   "id": "f-tf-drift",
    "group": "Drift check DEV",
-   "title": "Drift found",
-   "desc": "A backend was destroyed or published, a weight variable changed, or something changed outside Terraform.",
-   "result": "Red; the summary classifies the change. Run Deploy DEV after reviewing it.",
+   "title": "Plan not empty (Terraform)",
+   "desc": "Something changed outside Terraform, or a certificates unit still waits for the DNS repository (its pointers show as changes).",
+   "result": "Red; the summary lists the changed addresses per unit.",
    "trigger": {
     "type": "schedule",
     "title": "Daily 06:17 UTC",
@@ -2815,28 +6125,28 @@ const DATA = {
      "stage": "f_guard",
      "lane": 0,
      "via": "drift-check.yml",
-     "note": "Lock, configuration and account checks pass."
+     "note": "Front checks pass; the code planned is always develop."
     },
     {
-     "id": "fp",
-     "stage": "f_plan",
+     "id": "ft",
+     "stage": "f_tf",
      "lane": 0,
+     "via": "drift-check.yml",
      "after": [
       "fg"
      ],
-     "via": "drift-check.yml",
      "outcome": "failed",
-     "failAt": 3,
-     "note": "Exit code 2: the summary classifies the change, then the job fails."
+     "failAt": 5,
+     "note": "Exit code 2 for a unit: the last step fails the job."
     }
    ]
   },
   {
-   "id": "f-error",
+   "id": "f-tf-contract",
    "group": "Drift check DEV",
-   "title": "Plan error",
-   "desc": "The plan cannot be computed, for example the weights guard fails because every published backend has weight 0.",
-   "result": "Red; the error lines are in the summary.",
+   "title": "Contract differs (Terraform)",
+   "desc": "Both plans are empty but the published contract differs from the current inputs.",
+   "result": "Red; the summary lists the differences.",
    "trigger": {
     "type": "schedule",
     "title": "Daily 06:17 UTC",
@@ -2852,19 +6162,19 @@ const DATA = {
      "stage": "f_guard",
      "lane": 0,
      "via": "drift-check.yml",
-     "note": "Lock, configuration and account checks pass."
+     "note": "Front checks pass; the code planned is always develop."
     },
     {
-     "id": "fp",
-     "stage": "f_plan",
+     "id": "ft",
+     "stage": "f_tf",
      "lane": 0,
+     "via": "drift-check.yml",
      "after": [
       "fg"
      ],
-     "via": "drift-check.yml",
      "outcome": "failed",
-     "failAt": 3,
-     "note": "Any other exit code: the summary shows the error lines, then the job fails."
+     "failAt": 4,
+     "note": "contract_publisher.py diff exits 2; the final check still runs."
     }
    ]
   },
@@ -2872,14 +6182,14 @@ const DATA = {
    "id": "f-manual",
    "group": "Drift check DEV",
    "title": "Manual run, no drift",
-   "desc": "Run workflow by hand from any branch: it still plans develop.",
+   "desc": "Run workflow by hand from any branch: it still checks develop.",
    "result": "Green.",
    "trigger": {
     "type": "manual",
     "title": "Run workflow",
     "ref": "develop (always checked out)",
     "inputs": [
-     "IAC_TOOL = terraform (or unset)"
+     "IAC_TOOL = cloudformation"
     ],
     "entry": "drift-check.yml"
    },
@@ -2889,17 +6199,17 @@ const DATA = {
      "stage": "f_guard",
      "lane": 0,
      "via": "drift-check.yml",
-     "note": "Lock, configuration and account checks pass."
+     "note": "Front checks pass; the code planned is always develop."
     },
     {
-     "id": "fp",
-     "stage": "f_plan",
+     "id": "fc",
+     "stage": "f_cfn",
      "lane": 0,
+     "via": "drift-check.yml",
      "after": [
       "fg"
      ],
-     "via": "drift-check.yml",
-     "note": "Exit code 0."
+     "note": "Nothing differs."
     }
    ]
   }

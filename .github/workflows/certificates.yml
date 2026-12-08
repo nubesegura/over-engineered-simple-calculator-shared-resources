@@ -1,0 +1,499 @@
+name: Certificates (reusable)
+
+# Certificates of one environment, in two steps with the DNS repository in between:
+#   1. this workflow requests the ACM certificates (stack stk-<region>-<context>-certificates-<env>),
+#      publishes their validation records in the DNS contract (kind "validation") and waits;
+#   2. the DNS repository applies the contract; ACM then issues the certificates, the stack completes
+#      and the pointers /<context>/<env>/<host>-certificate-arn exist. Then run Deploy <ENV>.
+# The tool is selected by the GitHub environment variable IAC_TOOL (cloudformation | terraform, unset =
+# terraform; two applies in one job). Called by certificates-dev.yml and
+# certificates-prod.yml (manual only). The concurrency group iac-<env> is set by the callers: the
+# same group here would deadlock the run against its own caller.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Target environment (dev or prod); also the GitHub environment name
+        required: true
+        type: string
+    secrets:
+      ROLE_ARN:
+        description: AWS role assumed through OIDC
+        required: true
+      AWS_ACCOUNT_ID:
+        description: Expected AWS account ID
+        required: true
+
+env:
+  TERRAFORM_VERSION: "1.16.2"
+  TERRAGRUNT_VERSION: "1.1.5"
+
+permissions:
+  id-token: write # Required for requesting the JWT for AWS OIDC
+  contents: read # Required for actions/checkout
+
+jobs:
+  certificates:
+    name: Certificates ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    # The wait for the DNS repository stays inside the 3600-second role session of the front checks.
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      REGION: ${{ vars.AWS_REGION }}
+      TG_NON_INTERACTIVE: "true"
+      TF_CLI_ARGS_plan: "-no-color"
+      PARAMS_FILE: aws/cloudformation/parameters/certificates-${{ inputs.environment }}-${{ vars.AWS_REGION }}.json
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Branch, IaC tool switch (IAC_TOOL), configuration, host rule, credentials and account check.
+      - name: Front checks
+        id: front
+        uses: ./.github/actions/front-checks
+        with:
+          environment: ${{ inputs.environment }}
+          iac-tool: ${{ vars.IAC_TOOL }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-arn: ${{ secrets.ROLE_ARN }}
+          aws-account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          role-session-name: gha-certs-${{ inputs.environment }}-${{ github.run_id }}
+
+      # ---- Terraform job (IAC_TOOL terraform or unset) ----
+      # Two applies in one job (spec 006, A12): the plan limited to the certificate resources creates the
+      # certificates (their validation data exists), the validation records are published, then the full
+      # plan runs and its apply waits for issuance and creates the pointers. Both plans pass the plan guard.
+      - name: Read the Terraform configuration
+        id: tfconf
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          CERT_WAIT_MINUTES: ${{ vars.CERT_WAIT_MINUTES }}
+        run: |
+          # The provider region comes from env.hcl: the credentials must target the same one.
+          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" env.hcl; then
+            echo "::error file=aws/terraform/environments/$ENVIRONMENT/env.hcl::AWS_REGION ($AWS_REGION) does not match aws_region in env.hcl"
+            exit 1
+          fi
+          if [[ -n "${CERT_WAIT_MINUTES:-}" ]] && ! [[ "$CERT_WAIT_MINUTES" =~ ^[0-9]+$ && "$CERT_WAIT_MINUTES" -ge 1 && "$CERT_WAIT_MINUTES" -le 50 ]]; then
+            echo "::error::CERT_WAIT_MINUTES must be a number from 1 to 50"
+            exit 1
+          fi
+          web_domain=$(sed -nE 's/^\s*web_domain_name\s*=\s*"([^"]+)".*/\1/p' env.hcl)
+          if [ -z "$web_domain" ]; then
+            echo "::error file=aws/terraform/environments/$ENVIRONMENT/env.hcl::web_domain_name was not found"
+            exit 1
+          fi
+          hosts=api
+          flags=
+          targets="-target=aws_acm_certificate.api"
+          if grep -qE '^\s*ws_host_enabled\s*=\s*true' env.hcl; then
+            hosts="$hosts,ws"
+            flags="--ws"
+            targets="$targets -target=aws_acm_certificate.ws"
+          fi
+          {
+            echo "web-domain=$web_domain"
+            echo "hosts=$hosts"
+            echo "flags=$flags"
+            echo "targets=$targets"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Setup IaC Tooling
+        if: steps.front.outputs.iac-tool == 'terraform'
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: ${{ env.TERRAFORM_VERSION }}
+          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
+
+      - name: Plan the certificates only (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        env:
+          TARGETS: ${{ steps.tfconf.outputs.targets }}
+        run: |
+          echo "### Certificates ${ENVIRONMENT^^}" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # TARGETS is a fixed list of -target switches
+          terragrunt plan $TARGETS -out=tfplan-certs
+
+      # Same rule as the CloudFormation change-set guard: a delete or a replacement is refused.
+      - name: Refuse destroys and replacements (certificates only)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        run: |
+          set -o pipefail
+          terragrunt show -json tfplan-certs > "$RUNNER_TEMP/plan-certs.json"
+          python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan-certs.json" | tee "$RUNNER_TEMP/guard-certs.md"
+
+      - name: Apply the certificates only (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        run: terragrunt apply tfplan-certs
+
+      # The ARNs come from the state of the unit (the certificate resources, which exist after the first
+      # apply); the pointers are not involved. They are masked in the log.
+      - name: Locate the certificates (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        env:
+          HOSTS: ${{ steps.tfconf.outputs.hosts }}
+          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
+        run: |
+          terragrunt show -json > "$RUNNER_TEMP/state.json"
+          arns=()
+          for host in ${HOSTS//,/ }; do
+            arn=$(jq -r --arg host "$host" '[.values.root_module.resources[]? | select(.type == "aws_acm_certificate" and .name == $host) | .values.arn][0] // empty' "$RUNNER_TEMP/state.json")
+            if [ -z "$arn" ]; then
+              echo "::error::The certificate of $host is not in the state of the certificates unit"
+              exit 1
+            fi
+            echo "::add-mask::$arn"
+            arns+=(--arn "$host=$arn")
+          done
+          rm -f "$RUNNER_TEMP/state.json"
+          for _ in $(seq 1 10); do
+            if python3 "$GITHUB_WORKSPACE/aws/scripts/cert_gate.py" locate --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
+              --web-domain "$WEB_DOMAIN" "${arns[@]}" --records-out "$RUNNER_TEMP/validations.json" > "$RUNNER_TEMP/locate.log"; then
+              cat "$RUNNER_TEMP/locate.log"
+              exit 0
+            fi
+            sleep 15
+          done
+          cat "$RUNNER_TEMP/locate.log"
+          exit 1
+
+      # Before waiting: the DNS repository needs these records to validate the certificates.
+      - name: Publish the validation records (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
+          FLAGS: ${{ steps.tfconf.outputs.flags }}
+        run: |
+          echo "### Validation records" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
+          python3 aws/scripts/contract_publisher.py publish --kind validation --env "$ENVIRONMENT" \
+            --web-domain "$WEB_DOMAIN" $FLAGS --validations "$RUNNER_TEMP/validations.json" --region "$REGION" \
+            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
+
+      - name: Plan the full unit (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        run: terragrunt plan -out=tfplan
+
+      - name: Refuse destroys and replacements (full unit)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        run: |
+          set -o pipefail
+          terragrunt show -json tfplan > "$RUNNER_TEMP/plan.json"
+          python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan.json" | tee "$RUNNER_TEMP/guard.md"
+
+      # The apply waits for ISSUED (the validation resource) inside this session and then creates the
+      # pointers. The wait is bounded by CERT_WAIT_MINUTES (default 45, 1-50) and capped at 40 minutes here.
+      - name: Apply and wait for the certificates (Terraform)
+        id: tfapply
+        if: steps.front.outputs.iac-tool == 'terraform'
+        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
+        env:
+          CERT_WAIT_MINUTES: ${{ vars.CERT_WAIT_MINUTES }}
+        run: |
+          minutes="${CERT_WAIT_MINUTES:-45}"
+          # The job (60 min) and the role session (3600 s) also cover the front checks, the plans and the
+          # kill-after grace: cap the wait so the apply ends by itself and never leaves the state lock behind.
+          if [ "$minutes" -gt 40 ]; then minutes=40; fi
+          rc=0
+          timeout --signal=INT --kill-after=120 "${minutes}m" terragrunt apply tfplan || rc=$?
+          if [ "$rc" -eq 124 ]; then
+            echo "::error::The certificates are still pending after $minutes minutes; apply the DNS repository, then run Certificates ${ENVIRONMENT^^} again (the records are in the job summary)"
+          fi
+          exit "$rc"
+
+      # Pointers checked: every pointer exists and its certificate is ISSUED.
+      - name: Check the pointers (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          HOSTS: ${{ steps.tfconf.outputs.hosts }}
+        run: |
+          python3 aws/scripts/cert_gate.py check --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION"
+          echo "Certificates ${ENVIRONMENT^^} are issued and published: run Deploy ${ENVIRONMENT^^} now." >> "$GITHUB_STEP_SUMMARY"
+
+      # ---- CloudFormation job (IAC_TOOL cloudformation) ----
+      - name: Read the versioned parameters
+        id: params
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        run: |
+          if [ ! -f "$PARAMS_FILE" ]; then
+            echo "::error::$PARAMS_FILE does not exist"
+            exit 1
+          fi
+          value() { jq -r --arg key "$1" '.[] | select(.ParameterKey == $key) | .ParameterValue' "$PARAMS_FILE"; }
+          if [ "$(value EnvironmentType)" != "$ENVIRONMENT" ]; then
+            echo "::error file=$PARAMS_FILE::EnvironmentType does not match the '$ENVIRONMENT' environment"
+            exit 1
+          fi
+          hosts=api
+          flags=
+          if [ "$(value WsHostEnabled)" = "true" ]; then hosts="$hosts,ws"; flags="$flags --ws"; fi
+          if [ "$(value AiHostEnabled)" = "true" ]; then hosts="$hosts,ai"; flags="$flags --ai"; fi
+          {
+            echo "stack=stk-$(value StrippedRegion)-$(value Context)-certificates-$ENVIRONMENT"
+            echo "web-domain=$(value WebDomainName)"
+            echo "hosts=$hosts"
+            echo "flags=${flags# }"
+          } >> "$GITHUB_OUTPUT"
+
+      # Small shell functions shared by the steps below; every loop is bounded and no step uses
+      # `aws cloudformation wait`.
+      - name: Shell helpers
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        run: |
+          cat > "$RUNNER_TEMP/cfn-helpers.sh" <<'HELPERS'
+          # Prints the status of a stack, or MISSING when it does not exist.
+          stack_status() {
+            local out
+            if out=$(aws cloudformation describe-stacks --stack-name "$1" --query 'Stacks[0].StackStatus' --output text 2>&1); then
+              printf '%s\n' "$out"
+            elif [[ "$out" == *"does not exist"* ]]; then
+              echo MISSING
+            else
+              echo "::error::Cannot read the status of stack $1: $out" >&2
+              return 1
+            fi
+          }
+
+          # Polls a change set until it is built (at most 10 minutes); sets CS_STATUS and CS_REASON.
+          # $1 = change set name or ARN, $2 = stack name (not needed with an ARN).
+          wait_change_set() {
+            local i
+            local scope=()
+            [ -n "${2:-}" ] && scope=(--stack-name "$2")
+            for ((i = 0; i < 60; i++)); do
+              CS_STATUS=$(aws cloudformation describe-change-set --change-set-name "$1" "${scope[@]}" --query Status --output text) || return 1
+              case "$CS_STATUS" in
+                CREATE_COMPLETE | FAILED)
+                  CS_REASON=$(aws cloudformation describe-change-set --change-set-name "$1" "${scope[@]}" --query StatusReason --output text) || return 1
+                  return 0
+                  ;;
+              esac
+              sleep 10
+            done
+            echo "::error::The change set was not built after 10 minutes"
+            return 1
+          }
+
+          # True when the failure reason of a change set only says that nothing changes.
+          change_set_is_empty() {
+            [[ "$1" == *"didn't contain changes"* || "$1" == *"No updates are to be performed"* ]]
+          }
+
+          # Waits until the stack is gone (delete finished); at most 10 minutes.
+          wait_stack_gone() {
+            local i status
+            for ((i = 0; i < 60; i++)); do
+              status=$(stack_status "$1") || return 1
+              case "$status" in
+                MISSING) return 0 ;;
+                DELETE_IN_PROGRESS) ;;
+                *)
+                  echo "::error::Stack $1 is $status after the delete request"
+                  return 1
+                  ;;
+              esac
+              sleep 10
+            done
+            echo "::error::Stack $1 was not deleted after 10 minutes"
+            return 1
+          }
+          HELPERS
+
+      # Mode by stack status: no stack -> CREATE; complete stack -> UPDATE; stack in progress -> resume;
+      # ROLLBACK_COMPLETE -> dev recreates, prod stops (owner action).
+      - name: Choose the mode from the stack status
+        id: mode
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          status=$(stack_status "$STACK")
+          case "$status" in
+            MISSING | REVIEW_IN_PROGRESS) mode=create ;;
+            CREATE_COMPLETE | UPDATE_COMPLETE | UPDATE_ROLLBACK_COMPLETE | CREATE_FAILED | UPDATE_FAILED) mode=update ;;
+            ROLLBACK_COMPLETE)
+              if [ "$ENVIRONMENT" = "dev" ]; then
+                mode=recreate
+              else
+                echo "::error::Stack $STACK is ROLLBACK_COMPLETE (the first creation was rolled back). Owner action: check that it holds no resources, delete it, then run Certificates ${ENVIRONMENT^^} again"
+                exit 1
+              fi
+              ;;
+            DELETE_IN_PROGRESS | DELETE_FAILED)
+              echo "::error::Stack $STACK is $status; wait for the delete or fix it, then run Certificates ${ENVIRONMENT^^} again"
+              exit 1
+              ;;
+            *_IN_PROGRESS) mode=resume ;;
+            *)
+              echo "::error::Stack $STACK is $status, which this workflow does not handle; owner action needed"
+              exit 1
+              ;;
+          esac
+          echo "Stack status: $status; mode: $mode"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Certificates ${ENVIRONMENT^^}"
+            echo "Mode: $mode"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # dev only: the stack of a rolled-back first creation holds nothing; it is deleted and created again.
+      - name: Delete the empty rolled-back stack (dev)
+        if: steps.mode.outputs.mode == 'recreate'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          aws cloudformation delete-stack --stack-name "$STACK"
+          wait_stack_gone "$STACK"
+
+      - name: Create the change set
+        id: changeset
+        if: steps.mode.outputs.mode == 'create' || steps.mode.outputs.mode == 'update' || steps.mode.outputs.mode == 'recreate'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          source "$RUNNER_TEMP/cfn-helpers.sh"
+          name="gha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          # Stack tags: the five mandatory tags, read from mandatory_tags of root.hcl (the Terraform default_tags
+          # source), env-type from the environment. Keep in sync with the template defaults.
+          tag_value() { sed -nE "s/^[[:space:]]*\"$1\"[[:space:]]*=[[:space:]]*\"([^\"]+)\".*/\1/p" aws/terraform/environments/root.hcl | head -n 1; }
+          STACK_TAGS=()
+          for key in team-owner project-name app-name repo-name; do
+            val=$(tag_value "$key")
+            if [ -z "$val" ]; then
+              echo "::error::Mandatory tag $key not found in aws/terraform/environments/root.hcl"
+              exit 1
+            fi
+            STACK_TAGS+=("Key=$key,Value=$val")
+          done
+          STACK_TAGS+=("Key=env-type,Value=$ENVIRONMENT")
+          args=(--stack-name "$STACK" --change-set-name "$name"
+            --template-body file://aws/cloudformation/certificates.yaml
+            --parameters "file://$PARAMS_FILE" --tags "${STACK_TAGS[@]}")
+          if [ "$MODE" = "update" ]; then
+            args+=(--change-set-type UPDATE)
+          else
+            # A failed creation stays CREATE_FAILED with its resources; the next run retries.
+            args+=(--change-set-type CREATE --on-stack-failure DO_NOTHING)
+          fi
+          aws cloudformation create-change-set "${args[@]}" > /dev/null
+          wait_change_set "$name" "$STACK"
+          empty=false
+          if [ "$CS_STATUS" = "FAILED" ]; then
+            if change_set_is_empty "$CS_REASON"; then
+              echo "The change set has no changes: nothing to execute"
+              empty=true
+            else
+              echo "::error::The change set could not be built: $CS_REASON"
+              exit 1
+            fi
+          fi
+          {
+            echo "name=$name"
+            echo "empty=$empty"
+          } >> "$GITHUB_OUTPUT"
+
+      # Nothing is executed before this guard: a Remove or a replacement (certificates and pointers
+      # are named in the message) stops the run. Logic and tests: aws/scripts/changeset_guard.py.
+      - name: Refuse removals and replacements (change-set guard)
+        id: guard
+        if: steps.changeset.outputs.empty == 'false'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+        run: |
+          aws cloudformation describe-change-set --change-set-name "$CHANGE_SET" --stack-name "$STACK" --output json > "$RUNNER_TEMP/cs-root.json"
+          code=0
+          python aws/scripts/changeset_guard.py --mode certificates --root "$RUNNER_TEMP/cs-root.json" > "$RUNNER_TEMP/guard.md" || code=$?
+          cat "$RUNNER_TEMP/guard.md"
+          # Only the table rows (logical ids and types) go to the job summary.
+          { echo "#### Change set"; grep -E '^(\||No changes)' "$RUNNER_TEMP/guard.md" || true; echo; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$code"
+
+      - name: Delete the refused change set
+        if: failure() && steps.guard.outcome == 'failure'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+        run: aws cloudformation delete-change-set --change-set-name "$CHANGE_SET" --stack-name "$STACK" || true
+
+      # UPDATE keeps the resources of a failed update (DisableRollback) so that a pending certificate is not lost.
+      - name: Execute the change set
+        if: steps.changeset.outputs.empty == 'false'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          CHANGE_SET: ${{ steps.changeset.outputs.name }}
+          MODE: ${{ steps.mode.outputs.mode }}
+        run: |
+          args=(--stack-name "$STACK" --change-set-name "$CHANGE_SET")
+          if [ "$MODE" = "update" ]; then args+=(--disable-rollback); fi
+          aws cloudformation execute-change-set "${args[@]}"
+
+      # Stack resource first, ACM lookup by domain and Name tag as fallback. The certificate resource
+      # appears a few seconds after the execution, so the lookup is retried (at most 10 times).
+      - name: Locate the certificates
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          HOSTS: ${{ steps.params.outputs.hosts }}
+          WEB_DOMAIN: ${{ steps.params.outputs.web-domain }}
+        run: |
+          for _ in $(seq 1 10); do
+            if python aws/scripts/cert_gate.py locate --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
+              --stack "$STACK" --web-domain "$WEB_DOMAIN" --records-out "$RUNNER_TEMP/validations.json" > "$RUNNER_TEMP/locate.log"; then
+              cat "$RUNNER_TEMP/locate.log"
+              exit 0
+            fi
+            sleep 15
+          done
+          cat "$RUNNER_TEMP/locate.log"
+          exit 1
+
+      # Before waiting: the DNS repository needs these records to validate the certificates.
+      - name: Publish the validation records
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          WEB_DOMAIN: ${{ steps.params.outputs.web-domain }}
+          FLAGS: ${{ steps.params.outputs.flags }}
+        run: |
+          echo "### Validation records" >> "$GITHUB_STEP_SUMMARY"
+          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws, --ai)
+          python aws/scripts/contract_publisher.py publish --kind validation --env "$ENVIRONMENT" \
+            --web-domain "$WEB_DOMAIN" $FLAGS --validations "$RUNNER_TEMP/validations.json" --region "$REGION" \
+            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
+
+      # Polls the stack (bounded by CERT_WAIT_MINUTES, default 45) and checks the pointers. Green says
+      # "run Deploy <ENV> now"; red names the host and the record to create.
+      - name: Wait for the certificates
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          STACK: ${{ steps.params.outputs.stack }}
+          HOSTS: ${{ steps.params.outputs.hosts }}
+          WEB_DOMAIN: ${{ steps.params.outputs.web-domain }}
+          CERT_WAIT_MINUTES: ${{ vars.CERT_WAIT_MINUTES }}
+        run: |
+          python aws/scripts/cert_gate.py wait --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
+            --stack "$STACK" --web-domain "$WEB_DOMAIN" --minutes "${CERT_WAIT_MINUTES:-45}"
+          echo "Certificates ${ENVIRONMENT^^} are issued and published: run Deploy ${ENVIRONMENT^^} now." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the validation contract
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: certificates-contract-${{ inputs.environment }}
+          path: ${{ runner.temp }}/dns-contract.json
+          if-no-files-found: ignore
+          retention-days: 30

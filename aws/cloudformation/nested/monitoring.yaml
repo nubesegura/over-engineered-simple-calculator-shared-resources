@@ -1,0 +1,123 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Monitoring child stack of the API hostname root stack: the two expiry alarms (30 and 7 days, team standard ACM-03)
+  of one certificate. The root stack instantiates it once per host. The certificate ARN is a parameter resolved at
+  run time from the SSM pointer, never read from a file.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment tier; always the last segment of every resource name
+    AllowedValues: [dev, qa, prod]
+
+  Context:
+    Type: String
+    Description: Functional context shared by every resource of the project (naming convention segment)
+    Default: oecalc
+
+  StrippedRegion:
+    Type: String
+    Description: Deployment region without hyphens, used in resource names (us-east-2 -> useast2)
+
+  HostLabel:
+    Type: String
+    Description: Host label of the certificate (api, ws or ai)
+    AllowedValues: [api, ws, ai]
+
+  WebDomainName:
+    Type: String
+    Description: Public domain name of the web page; the monitored host is <HostLabel>.<WebDomainName>
+
+  CertificateArn:
+    Type: String
+    Description: ARN of the issued certificate to watch (value of the SSM pointer, passed at run time)
+    AllowedPattern: '^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[a-f0-9-]+$'
+
+  AlertsTopicArn:
+    Type: String
+    Description: ARN of the SNS topic that receives the alarm notifications
+
+  TeamOwner:
+    Type: String
+    Description: Value of the tag team-owner
+    Default: nube-segura
+
+  ProjectName:
+    Type: String
+    Description: Value of the tag project-name
+    Default: over-engineered-calculator
+
+  AppName:
+    Type: String
+    Description: Value of the tag app-name
+    Default: calc-shared
+
+  RepoName:
+    Type: String
+    Description: Value of the tag repo-name
+    Default: over-engineered-simple-calculator-shared-resources
+
+Resources:
+  CertExpiry30dAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'alrm-${StrippedRegion}-${Context}-${HostLabel}-cert-expiry-30d-${EnvironmentType}'
+      AlarmDescription: !Sub 'Certificate of ${HostLabel}.${WebDomainName} expires in 30 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref CertificateArn
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      ComparisonOperator: LessThanOrEqualToThreshold
+      Threshold: 30
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+      OKActions:
+        - !Ref AlertsTopicArn
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  CertExpiry7dAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub 'alrm-${StrippedRegion}-${Context}-${HostLabel}-cert-expiry-7d-${EnvironmentType}'
+      AlarmDescription: !Sub 'Certificate of ${HostLabel}.${WebDomainName} expires in 7 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
+      Namespace: AWS/CertificateManager
+      MetricName: DaysToExpiry
+      Dimensions:
+        - Name: CertificateArn
+          Value: !Ref CertificateArn
+      Statistic: Minimum
+      Period: 86400
+      EvaluationPeriods: 1
+      ComparisonOperator: LessThanOrEqualToThreshold
+      Threshold: 7
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertsTopicArn
+      OKActions:
+        - !Ref AlertsTopicArn
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType

@@ -2,6 +2,18 @@
 # scripts/ruff.toml (relative paths below are relative to this folder).
 extend = "../../scripts/ruff.toml"
 
+# The owner's local helpers run these modules on Python 3.12 while CI runs 3.14: keep the syntax
+# valid on both (for example the parenthesized `except (A, B):`).
+[per-file-target-version]
+"aws_cli.py" = "py312"
+"cert_gate.py" = "py312"
+"changeset_guard.py" = "py312"
+"contract_publisher.py" = "py312"
+"dns_contract.py" = "py312"
+"edge_inputs.py" = "py312"
+"plan_guard.py" = "py312"
+"post_destroy_check.py" = "py312"
+
 [lint.per-file-ignores]
 # The post destroy check runs the read-only AWS CLI with an argument list it builds itself and no
 # shell: S603 is a false positive there.

@@ -1,0 +1,12 @@
+[
+  {
+    "host": "api.example.test",
+    "name": "_aaaa1111.api.example.test.",
+    "value": "_bbbb2222.cccc3333.acm-validations.aws."
+  },
+  {
+    "host": "ws.example.test",
+    "name": "_dddd4444.ws.example.test.",
+    "value": "_eeee5555.ffff6666.acm-validations.aws."
+  }
+]

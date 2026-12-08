@@ -1,0 +1,24 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "AlertsStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "arn:aws:cloudformation:<region>:<account-id>:changeSet/<name>/<id>"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "ApiMonitoringStack",
+        "ResourceType": "AWS::CloudFormation::Stack",
+        "ChangeSetId": "arn:aws:cloudformation:<region>:<account-id>:changeSet/<name>/<id>"
+      }
+    }
+  ]
+}

@@ -10,6 +10,8 @@ on:
     paths:
       - aws/terraform/environments/**
       - aws/terraform/modules/**
+      - aws/cloudformation/**
+      - aws/scripts/**
       - .github/workflows/**
       - .github/actions/**
   workflow_dispatch:
@@ -17,6 +19,11 @@ on:
 permissions:
   id-token: write
   contents: read
+
+# Same group as every workflow of the environment (deploy, drift check, destroy, certificates).
+concurrency:
+  group: iac-prod
+  cancel-in-progress: false
 
 jobs:
   ci:
@@ -29,4 +36,7 @@ jobs:
     uses: ./.github/workflows/deploy.yml
     with:
       environment: prod
-    secrets: inherit
+    secrets:
+      ROLE_ARN: ${{ secrets.ROLE_ARN }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}

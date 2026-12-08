@@ -6,8 +6,11 @@ name: Destroy DEV
 #   2. mode "destroy" needs the repository name typed in "confirm";
 #   3. it runs only from develop (the dev branch) with the dev GitHub environment and the dev AWS account;
 #   4. there is no destroy workflow for prod.
-# Terragrunt destroys the units in reverse dependency order. Teardown order across the repositories:
-# backends (ecs, sls), then the web page, then shared-resources (certificate and DNS of the API).
+# Terraform: Terragrunt destroys the units in reverse dependency order, so the main unit (alerts) goes
+# first and the certificates unit after it (the main unit depends on the certificates unit); then the
+# pointers are checked, the contract parameters of this repository and any leftover dev certificate are
+# removed. Teardown order across the repositories: backends (ecs, sls), then the web page, then
+# shared-resources (certificates and alerts of the API; the DNS records belong to the DNS repository).
 on:
   workflow_dispatch:
     inputs:
@@ -37,16 +40,14 @@ jobs:
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 120
-    # Never run a destroy and a deployment against the same state at once (same group as deploy.yml).
+    # Never run a destroy and a deployment against the same state at once (same group as every workflow of dev).
     concurrency:
-      group: deploy-dev
+      group: iac-dev
       cancel-in-progress: false
     defaults:
       run:
         working-directory: aws/terraform/environments/dev
     env:
-      # Read by env.hcl.
-      ROUTE53_ZONE_ID: ${{ vars.ROUTE53_ZONE_ID }}
       SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}
       API_WEIGHT_SLS: ${{ vars.API_WEIGHT_SLS }}
       API_WEIGHT_ECS: ${{ vars.API_WEIGHT_ECS }}
@@ -74,58 +75,190 @@ jobs:
           fi
           echo "Mode: $MODE"
 
-      # Lock between the two IaC tools: the environment variable IAC_TOOL (terraform when unset |
-      # cloudformation) says which tool owns dev. This Terraform destroy runs only when it is terraform.
-      - name: Check the IaC tool of the environment
-        env:
-          IAC_TOOL: ${{ vars.IAC_TOOL }}
-          TARGET: dev
-        run: |
-          case "${IAC_TOOL:-terraform}" in
-            terraform) echo "IAC_TOOL: terraform" ;;
-            *)
-              echo "::error::IAC_TOOL is '$IAC_TOOL' in the '$TARGET' GitHub environment: it is not managed with Terraform. Nothing was planned or destroyed. Destroy the stack with .github/workflows-local/destroy-dev.sh."
-              exit 1
-              ;;
-          esac
+      # Branch (develop), IaC tool switch (IAC_TOOL), configuration, host rule, credentials, account check.
+      - name: Front checks
+        id: front
+        uses: ./.github/actions/front-checks
+        with:
+          environment: dev
+          iac-tool: ${{ vars.IAC_TOOL }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-arn: ${{ secrets.ROLE_ARN }}
+          aws-account-id: ${{ secrets.AWS_ACCOUNT_ID }}
+          role-session-name: gha-destroy-dev-${{ github.run_id }}
 
-      - name: Validate environment configuration
+      # ---- CloudFormation job (IAC_TOOL cloudformation) ----
+      # Order of the teardown: the main root stack first (its nested stacks go with it: topic, alarms), then
+      # the certificates stack (certificates and their pointers are deleted with it, owner decision (c)).
+      # The alarms only hold the certificate ARN as text, but deleting them first keeps the certificate
+      # from being watched while it is removed. Nothing here touches DNS records: the DNS repository
+      # owns them and its contract handling is out of scope (OD3).
+      - name: Refuse while a backend is still published (CloudFormation)
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          NAMES=$(aws ssm get-parameters-by-path --path /oecalc/dev/api-backends --recursive --query 'Parameters[].Name' --output text)
+          if [ -n "$NAMES" ]; then
+            echo "Backends still published: $(echo "$NAMES" | tr '\t' '\n' | awk -F/ '{print $5}' | sort -u | tr '\n' ' ')"
+            if [ "$MODE" = "destroy" ]; then
+              echo "::error::Destroy the backends (ecs, sls) first, then run this workflow again"
+              exit 1
+            fi
+            echo "::warning::A backend is still published: destroy it first before running mode destroy"
+          fi
+
+      # Read-only. Logical ids and types only (no stack ids, no certificate ARNs).
+      - name: Plan the destruction (CloudFormation)
+        if: steps.front.outputs.iac-tool == 'cloudformation'
+        env:
+          MODE: ${{ inputs.mode }}
+          CERT_STACK: stk-useast2-oecalc-certificates-dev
+          ROOT_STACK: stk-useast2-oecalc-api-hostname-dev
+        run: |
+          set -euo pipefail
+          {
+            echo "### Destroy DEV (mode: $MODE)"
+            echo ""
+            echo "Order: 1. main root stack and its nested stacks, 2. certificates stack, 3. pointer check, 4. contract parameters of this repository, 5. leftover dev certificates of this repository not in use, 6. post-destroy check."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          list_stack() { # label, stack name or id
+            if out=$(aws cloudformation list-stack-resources --stack-name "$2" \
+                --query 'StackResourceSummaries[].[LogicalResourceId,ResourceType]' --output text 2>&1); then
+              echo "Stack $1 (deleted with the stack):"
+              echo "$out" | awk -F'\t' '{print "- " $1 " (" $2 ")"}'
+              aws cloudformation list-stack-resources --stack-name "$2" \
+                --query "StackResourceSummaries[?ResourceType=='AWS::CloudFormation::Stack'].[LogicalResourceId,PhysicalResourceId]" --output text |
+                while IFS=$'\t' read -r label child; do
+                  [ -n "$label" ] && list_stack "nested $label" "$child"
+                done
+            else
+              case "$out" in
+                *"does not exist"*) echo "Stack $1: does not exist, nothing to delete" ;;
+                *) echo "::error::Cannot list stack $1"; return 1 ;;
+              esac
+            fi
+          }
+          {
+            list_stack root "$ROOT_STACK"
+            list_stack certificates "$CERT_STACK"
+            echo ""
+            echo "Contract parameters under /oecalc/dev/dns-contract/ (only those tagged with this repository are deleted):"
+            aws ssm get-parameters-by-path --path /oecalc/dev/dns-contract --recursive --query 'Parameters[].Name' --output text | tr '\t' '\n' | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$MODE" != "destroy" ]; then
+            echo "Nothing was destroyed. To destroy, run this workflow again with mode destroy and the repository name in confirm."
+          fi
+
+      - name: Destroy (CloudFormation)
+        if: steps.front.outputs.iac-tool == 'cloudformation' && inputs.mode == 'destroy'
+        env:
+          CERT_STACK: stk-useast2-oecalc-certificates-dev
+          ROOT_STACK: stk-useast2-oecalc-api-hostname-dev
+        run: |
+          set -euo pipefail
+          status_of() { # prints the status, or GONE when the stack does not exist
+            if out=$(aws cloudformation describe-stacks --stack-name "$1" --query 'Stacks[0].StackStatus' --output text 2>&1); then
+              echo "$out"
+            else
+              case "$out" in *"does not exist"*) echo GONE ;; *) echo "::error::Cannot read stack $2" >&2; return 1 ;; esac
+            fi
+          }
+          delete_stack() { # stack name, label; bounded wait of 120 x 30 s
+            local status
+            status=$(status_of "$1" "$2")
+            if [ "$status" = "GONE" ]; then echo "Stack $2 does not exist"; return 0; fi
+            aws cloudformation delete-stack --stack-name "$1"
+            for _ in $(seq 1 120); do
+              status=$(status_of "$1" "$2")
+              case "$status" in
+                GONE | DELETE_COMPLETE) echo "Stack $2 deleted"; return 0 ;;
+                DELETE_IN_PROGRESS) sleep 30 ;;
+                *) echo "::error::Stack $2 ended in status $status; read its events in the console"; return 1 ;;
+              esac
+            done
+            echo "::error::Stack $2 is still being deleted after 60 minutes"
+            return 1
+          }
+          delete_stack "$ROOT_STACK" root
+          delete_stack "$CERT_STACK" certificates
+
+          # The pointers are part of the certificates stack: all three must be gone.
+          for host in api ws ai; do
+            if out=$(aws ssm get-parameter --name "/oecalc/dev/$host-certificate-arn" 2>&1); then
+              echo "::error::The pointer of $host still exists after the certificates stack was deleted"
+              exit 1
+            fi
+            case "$out" in *ParameterNotFound*) ;; *) echo "::error::Cannot read the pointer of $host"; exit 1 ;; esac
+          done
+
+          # Contract parameters: only those tagged with this repository (the DNS repository's are left alone).
+          repo="${GITHUB_REPOSITORY#*/}"
+          deleted=0
+          for name in $(aws ssm get-parameters-by-path --path /oecalc/dev/dns-contract --recursive --query 'Parameters[].Name' --output text); do
+            owner=$(aws ssm list-tags-for-resource --resource-type Parameter --resource-id "$name" \
+              --query "TagList[?Key=='repo-name'].Value | [0]" --output text)
+            if [ "$owner" = "$repo" ]; then
+              aws ssm delete-parameter --name "$name"
+              deleted=$((deleted + 1))
+            else
+              echo "::warning::A contract parameter is not tagged with this repository and was kept"
+            fi
+          done
+          echo "Contract parameters deleted: $deleted"
+
+          # dev only (G13): certificates of this repository that no stack removed (for example a failed
+          # create), when nothing uses them. A certificate in use is reported and fails the run.
+          inuse=0
+          for arn in $(aws acm list-certificates --query 'CertificateSummaryList[].CertificateArn' --output text); do
+            tags=$(aws acm list-tags-for-certificate --certificate-arn "$arn" \
+              --query "Tags[?(Key=='repo-name' && Value=='$repo') || (Key=='env-type' && Value=='dev')].Key" --output text | tr '\t' '\n' | sort -u | wc -l)
+            [ "$tags" -eq 2 ] || continue
+            domain=$(aws acm describe-certificate --certificate-arn "$arn" --query 'Certificate.DomainName' --output text)
+            users=$(aws acm describe-certificate --certificate-arn "$arn" --query 'length(Certificate.InUseBy)' --output text)
+            if [ "$users" = "0" ]; then
+              aws acm delete-certificate --certificate-arn "$arn"
+              echo "Deleted the leftover certificate of $domain"
+            else
+              echo "::error::The leftover certificate of $domain is in use and was kept"
+              inuse=1
+            fi
+          done
+          exit "$inuse"
+
+      # Read-only. Same check as the Terraform job (deletes can lag in the tagging index, so it is retried).
+      - name: Verify nothing is left behind (CloudFormation)
+        if: steps.front.outputs.iac-tool == 'cloudformation' && inputs.mode == 'destroy'
+        working-directory: .
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
-          ROLE_ARN_SET: ${{ secrets.ROLE_ARN != '' }}
-          AWS_ACCOUNT_ID_SET: ${{ secrets.AWS_ACCOUNT_ID != '' }}
         run: |
-          missing=0
-          [ -n "$AWS_REGION" ] || { echo "::error::Variable 'AWS_REGION' is not set in the 'dev' GitHub environment"; missing=1; }
-          for secret in ROLE_ARN AWS_ACCOUNT_ID; do
-            flag="${secret}_SET"
-            [ "${!flag}" = "true" ] || { echo "::error::Secret '$secret' is not set in the 'dev' GitHub environment"; missing=1; }
-          done
-          [ "$missing" -eq 0 ] || exit 1
+          set +e
+          python3 aws/scripts/post_destroy_check.py --repo-name "${GITHUB_REPOSITORY#*/}" --env dev --region "$AWS_REGION" --retries 4 --wait 60 | tee "$RUNNER_TEMP/post-destroy.txt"
+          rc=${PIPESTATUS[0]}
+          {
+            echo "### Post-destroy check"
+            echo '```'
+            cat "$RUNNER_TEMP/post-destroy.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
+      # ---- Terraform job (IAC_TOOL terraform or unset) ----
+      - name: Validate Terraform configuration
+        if: steps.front.outputs.iac-tool == 'terraform'
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: |
           if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" env.hcl; then
             echo "::error::AWS_REGION does not match aws_region in aws/terraform/environments/dev/env.hcl"
             exit 1
           fi
 
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
-        with:
-          role-to-assume: ${{ secrets.ROLE_ARN }}
-          role-session-name: gha-destroy-dev-${{ github.run_id }}
-          aws-region: ${{ vars.AWS_REGION }}
-
-      - name: Verify target AWS account
-        env:
-          EXPECTED_ACCOUNT: ${{ secrets.AWS_ACCOUNT_ID }}
-        run: |
-          ACTUAL_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
-          echo "::add-mask::$ACTUAL_ACCOUNT"
-          if [ "$ACTUAL_ACCOUNT" != "$EXPECTED_ACCOUNT" ]; then
-            echo "::error::The credentials do not point to the AWS account configured for the dev GitHub environment"
-            exit 1
-          fi
-
       - name: Setup IaC Tooling
+        if: steps.front.outputs.iac-tool == 'terraform'
         uses: ./.github/actions/setup-iac
         with:
           terraform-version: ${{ env.TERRAFORM_VERSION }}
@@ -134,6 +267,7 @@ jobs:
       # The certificate and the host name records serve the backends: destroying them while a backend
       # still publishes its target would break it (and the certificate deletion would fail anyway).
       - name: Check that no backend is still published
+        if: steps.front.outputs.iac-tool == 'terraform'
         env:
           MODE: ${{ inputs.mode }}
         run: |
@@ -147,17 +281,23 @@ jobs:
             echo "::warning::A backend is still published: destroy it first before running mode destroy"
           fi
 
+      # Read-only. The main unit depends on the certificates unit, so the plan (and the destroy below) go
+      # main unit first, certificates unit after it.
       - name: Plan the destruction
+        if: steps.front.outputs.iac-tool == 'terraform'
         run: |
           set -o pipefail
           terragrunt run --all -- plan -destroy -lock-timeout=300s 2>&1 | tee "$RUNNER_TEMP/destroy-plan.txt"
 
       - name: Summary of what would be destroyed
+        if: steps.front.outputs.iac-tool == 'terraform'
         env:
           MODE: ${{ inputs.mode }}
         run: |
           {
             echo "### Destroy DEV (mode: $MODE)"
+            echo ""
+            echo "Order: 1. main unit, 2. certificates unit, 3. pointer check, 4. contract parameters of this repository, 5. leftover dev certificates of this repository not in use, 6. post-destroy check."
             echo ""
             echo "Plan lines per unit:"
             grep -E "Plan: [0-9]+ to add" "$RUNNER_TEMP/destroy-plan.txt" | sed -E 's/^[0-9:. ]*(STDOUT|STDERR) //' || echo "(no resources in the state)"
@@ -170,13 +310,72 @@ jobs:
           fi
 
       - name: Destroy
-        if: ${{ inputs.mode == 'destroy' }}
+        if: steps.front.outputs.iac-tool == 'terraform' && inputs.mode == 'destroy'
         run: terragrunt run --all -- destroy -auto-approve -lock-timeout=300s
+
+      # The pointers belong to the certificates unit: all three must be gone (ai only exists with CloudFormation).
+      - name: Check the pointers (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform' && inputs.mode == 'destroy'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          for host in api ws ai; do
+            if out=$(aws ssm get-parameter --name "/oecalc/dev/$host-certificate-arn" 2>&1); then
+              echo "::error::The pointer of $host still exists after the certificates unit was destroyed"
+              exit 1
+            fi
+            case "$out" in *ParameterNotFound*) ;; *) echo "::error::Cannot read the pointer of $host"; exit 1 ;; esac
+          done
+
+      # Contract parameters: only those tagged with this repository (the DNS repository's are left alone).
+      - name: Delete the contract parameters of this repository (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform' && inputs.mode == 'destroy'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY#*/}"
+          deleted=0
+          for name in $(aws ssm get-parameters-by-path --path /oecalc/dev/dns-contract --recursive --query 'Parameters[].Name' --output text); do
+            owner=$(aws ssm list-tags-for-resource --resource-type Parameter --resource-id "$name" \
+              --query "TagList[?Key=='repo-name'].Value | [0]" --output text)
+            if [ "$owner" = "$repo" ]; then
+              aws ssm delete-parameter --name "$name"
+              deleted=$((deleted + 1))
+            else
+              echo "::warning::A contract parameter is not tagged with this repository and was kept"
+            fi
+          done
+          echo "Contract parameters deleted: $deleted"
+
+      # dev only (G13): certificates of this repository that the destroy did not remove (for example a failed
+      # create), when nothing uses them. A certificate in use is reported and fails the run.
+      - name: Delete leftover certificates (Terraform)
+        if: steps.front.outputs.iac-tool == 'terraform' && inputs.mode == 'destroy'
+        working-directory: .
+        run: |
+          set -euo pipefail
+          repo="${GITHUB_REPOSITORY#*/}"
+          inuse=0
+          for arn in $(aws acm list-certificates --query 'CertificateSummaryList[].CertificateArn' --output text); do
+            tags=$(aws acm list-tags-for-certificate --certificate-arn "$arn" \
+              --query "Tags[?(Key=='repo-name' && Value=='$repo') || (Key=='env-type' && Value=='dev')].Key" --output text | tr '\t' '\n' | sort -u | wc -l)
+            [ "$tags" -eq 2 ] || continue
+            domain=$(aws acm describe-certificate --certificate-arn "$arn" --query 'Certificate.DomainName' --output text)
+            users=$(aws acm describe-certificate --certificate-arn "$arn" --query 'length(Certificate.InUseBy)' --output text)
+            if [ "$users" = "0" ]; then
+              aws acm delete-certificate --certificate-arn "$arn"
+              echo "Deleted the leftover certificate of $domain"
+            else
+              echo "::error::The leftover certificate of $domain is in use and was kept"
+              inuse=1
+            fi
+          done
+          exit "$inuse"
 
       # Read-only. Lists what the destroy left behind (tagged resources plus untagged kinds). Deletes can lag in the
       # tagging index, so it is retried; tombstones (INACTIVE ECS items, deleted NAT gateways) do not count.
       - name: Verify nothing is left behind
-        if: ${{ inputs.mode == 'destroy' }}
+        if: steps.front.outputs.iac-tool == 'terraform' && inputs.mode == 'destroy'
         working-directory: .
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}

@@ -11,7 +11,7 @@ aws/terraform/environments/
 │   ├── _global/             # non-regional units (none yet)
 │   └── us-east-2/
 │       ├── region.hcl       # locals { aws_region = "us-east-2" }
-│       └── edge/api-hostname/terragrunt.hcl
+│       └── edge/{certificates,api-hostname}/terragrunt.hcl
 ```
 
 ## Region

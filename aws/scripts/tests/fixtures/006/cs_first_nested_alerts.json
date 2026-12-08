@@ -1,0 +1,22 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "AlertsTopic",
+        "ResourceType": "AWS::SNS::Topic"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Add",
+        "LogicalResourceId": "AlertsTopicPolicy",
+        "ResourceType": "AWS::SNS::TopicPolicy"
+      }
+    }
+  ]
+}
