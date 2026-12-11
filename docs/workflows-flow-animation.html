@@ -266,7 +266,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      198
+      214
      ]
     },
     {
@@ -276,7 +276,7 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      201
+      217
      ]
     },
     {
@@ -286,7 +286,7 @@ const DATA = {
       "Install test dependencies"
      ],
      "lines": [
-      206
+      222
      ]
     },
     {
@@ -296,7 +296,7 @@ const DATA = {
       "Test aws/scripts (plan guard and local helper)"
      ],
      "lines": [
-      209
+      225
      ]
     }
    ]
@@ -316,8 +316,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      216,
-      219
+      232,
+      235
      ]
     },
     {
@@ -327,7 +327,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      226
+      242
      ]
     },
     {
@@ -337,7 +337,7 @@ const DATA = {
       "Ruff (lint and format)"
      ],
      "lines": [
-      229
+      245
      ]
     },
     {
@@ -347,7 +347,7 @@ const DATA = {
       "Pytest (diagram builders --check)"
      ],
      "lines": [
-      234
+      250
      ]
     }
    ]
@@ -497,7 +497,7 @@ const DATA = {
       "No Route 53 and no IAM or RAM resource"
      ],
      "lines": [
-      131
+      134
      ]
     }
    ]
@@ -516,7 +516,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      175
+      191
      ]
     },
     {
@@ -526,7 +526,7 @@ const DATA = {
       "actionlint"
      ],
      "lines": [
-      178
+      194
      ]
     },
     {
@@ -536,7 +536,7 @@ const DATA = {
       "shellcheck (versioned shell scripts)"
      ],
      "lines": [
-      184
+      200
      ]
     }
    ]
@@ -637,7 +637,7 @@ const DATA = {
      "if": "IAC_TOOL is cloudformation",
      "lines": [
       72,
-      98
+      97
      ]
     },
     {
@@ -648,7 +648,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is cloudformation",
      "lines": [
-      178
+      177
      ]
     },
     {
@@ -659,12 +659,12 @@ const DATA = {
      ],
      "if": "IAC_TOOL is cloudformation",
      "lines": [
-      194
+      193
      ]
     },
     {
      "t": "Package nested templates",
-     "do": "s3api head-bucket with --expected-bucket-owner first: a bucket that is missing or owned by another account stops the run, nothing packaged. Then aws cloudformation package uploads nested/alerts.yaml and nested/monitoring.yaml to the baseline bucket bckt-useast2-baseline-cfnartifacts-org-<account-id> (name masked), prefix of this repository and <env>.",
+     "do": "The bucket name is read from SSM (a missing parameter stops the run); then s3api head-bucket with --expected-bucket-owner: a bucket that is missing or owned by another account stops the run, nothing packaged. Then aws cloudformation package uploads nested/alerts.yaml and nested/monitoring.yaml to the add-on SAM artifacts bucket (name read from SSM /addons/org/sam-artifacts/bucket-name and masked), prefix of this repository and <env>.",
      "steps": [
       "Package the nested templates"
      ],
@@ -681,7 +681,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is cloudformation",
      "lines": [
-      235
+      238
      ]
     },
     {
@@ -692,7 +692,7 @@ const DATA = {
      ],
      "if": "mode is recreate",
      "lines": [
-      263
+      266
      ]
     }
    ]
@@ -712,7 +712,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is cloudformation",
      "lines": [
-      273
+      276
      ]
     },
     {
@@ -723,7 +723,7 @@ const DATA = {
      ],
      "if": "the change set has changes",
      "lines": [
-      330
+      333
      ]
     },
     {
@@ -735,7 +735,7 @@ const DATA = {
      "if": "the guard refused",
      "always": true,
      "lines": [
-      370
+      373
      ]
     },
     {
@@ -746,7 +746,7 @@ const DATA = {
      ],
      "if": "the change set has changes",
      "lines": [
-      378
+      381
      ]
     },
     {
@@ -757,7 +757,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is cloudformation",
      "lines": [
-      400
+      403
      ]
     },
     {
@@ -769,7 +769,7 @@ const DATA = {
      "if": "not cancelled",
      "always": true,
      "lines": [
-      537
+      540
      ]
     }
    ]
@@ -789,7 +789,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      418
+      421
      ]
     },
     {
@@ -800,7 +800,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      449
+      452
      ]
     },
     {
@@ -811,7 +811,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      463
+      466
      ]
     },
     {
@@ -822,7 +822,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      481
+      484
      ]
     }
    ]
@@ -842,7 +842,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      490
+      493
      ]
     },
     {
@@ -853,7 +853,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      497
+      500
      ]
     },
     {
@@ -864,7 +864,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      505
+      508
      ]
     },
     {
@@ -875,7 +875,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      512
+      515
      ]
     },
     {
@@ -886,7 +886,7 @@ const DATA = {
      ],
      "if": "IAC_TOOL is terraform or unset",
      "lines": [
-      526
+      529
      ]
     },
     {
@@ -898,7 +898,7 @@ const DATA = {
      "if": "not cancelled",
      "always": true,
      "lines": [
-      537
+      540
      ]
     }
    ]

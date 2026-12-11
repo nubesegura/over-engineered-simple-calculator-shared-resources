@@ -77,7 +77,7 @@ Status: design rev. 2 (Amendment 1 and design review, 2026-12-07); nothing below
 record and the hosted zone leave this repository: a separate DNS repository applies them in a shared-services account
 from the DNS contract published here. Two CloudFormation stacks with their own workflows; `ai` stays CloudFormation
 only (deviation D1). Owner decisions 2026-12-07: OD4 = B (alarms and topic in nested stacks of the main stack; the drift check compares each
-alarm's `CertificateArn` with its pointer, and Certificates ends with "run Deploy <ENV> now"), OD5 = A (baseline packaging bucket).
+alarm's `CertificateArn` with its pointer, and Certificates ends with "run Deploy <ENV> now"), OD5 = A (packaging bucket of the SAM artifacts add-on, name read from SSM).
 
 | IaC path | Resource | Change | Name or identifier (per environment) | Notes |
 |---|---|---|---|---|
@@ -93,18 +93,25 @@ alarm's `CertificateArn` with its pointer, and Certificates ends with "run Deplo
 | Publisher (both workflows, outside IaC state) | `/oecalc/<env>/dns-contract/records/alias-api-<backend>`, `alias-ws`, `alias-ai` and `manifests/alias` | Added | same tag pattern | written by `Deploy <ENV>` only; fails and writes nothing when the registry cannot be read |
 | Workflows | `certificates.yml` (+ dev/prod callers), `deploy.yml`, `drift-check.yml`, `destroy-dev.yml` | Added / changed | concurrency group `iac-<env>` | `IAC_TOOL` switch; deploy fails fast when a certificate is not `ISSUED`; destroy-dev order: root stack, certificates stack, pointers check, contract parameters; `ROUTE53_ZONE_ID` obsolete |
 | Guards | `aws/scripts/plan_guard.py`, change-set guard (versioned) | Changed | - | record exceptions removed; inspects nested change sets; refuses certificate and pointer delete or replacement outside destroy |
-| Baseline (not this repository) | packaging bucket | Required | `bckt-useast2-baseline-cfnartifacts-org-<account-id>` (pattern; real name built at run time from the account secret) | see "Packaging bucket" below |
+| Account add-ons (not this repository) | packaging bucket (SAM artifacts add-on) | Required | name read at run time from SSM `/addons/org/sam-artifacts/bucket-name` (never derived from a pattern) | see "Packaging bucket" below |
 
 Counts in the new accounts: `dev` 3 certificates, 3 pointers, topic set, 6 alarms, 4 child stacks, up to 11 contract
 parameters; `prod` 1 certificate, 1 pointer, topic set, 2 alarms, 2 child stacks, up to 7 contract parameters.
 
-**Packaging bucket (recommended OD5-A).** One bucket per account created by the baseline repository, shared by every
-repository that adopts nested stacks (`webpage` and `sls` later), so no stack depends on a bucket it creates (no
-chicken-and-egg). Settings to meet the S3 controls: block public access (4 flags), `BucketOwnerEnforced`, SSE-KMS with
-the AWS managed key and Bucket Key, versioning on, lifecycle (current objects expire after 30 days, noncurrent after
-7 days; CloudFormation keeps its own copy of a deployed template), bucket policy denying non-TLS, prefix per repository
-(`over-engineered-simple-calculator-shared-resources/<env>/`) writable only by the deploy role. Proposed exceptions
-for the baseline owner: access logging (S3-14) and AWS Backup (S3-17), since the objects are reproducible build output.
+**Packaging bucket (OD5-A, from the SAM artifacts add-on).** One bucket per account and Region, created by the account
+add-ons repository and shared by every repository that adopts nested stacks. This repository does not create it and
+never builds its name: `deploy.yml` reads it from the SSM parameter `/addons/org/sam-artifacts/bucket-name` (own account
+and Region), masks it in the log, proves ownership with `head-bucket --expected-bucket-owner`, and packages under the
+prefix `over-engineered-simple-calculator-shared-resources/<env>/`. A missing or empty parameter stops the run before
+anything is uploaded. The add-on bucket has block public access, `BucketOwnerEnforced`, versioning and a TLS-only bucket
+policy. Accepted differences from the first design (objects are reproducible build output; CloudFormation keeps its own
+copy of a deployed template):
+
+| Design asked | Add-on bucket | Decision |
+|---|---|---|
+| SSE-KMS with the AWS managed key and Bucket Key | SSE-S3 | Accepted |
+| Current objects expire after 30 days | no expiry of current objects (Intelligent-Tiering; noncurrent versions expire after 30 days in non-prod) | Accepted |
+| Prefix per repository writable only by the deploy role | prefix isolation by convention only | Accepted |
 
 **Deploy role actions (for the baseline repository; us-east-2; no `route53:*`, no `iam:*`).** *dev-only* marks
 destructive actions used only by destroy-dev or the `ROLLBACK_COMPLETE` cleanup; in prod those paths stop red.
@@ -114,7 +121,8 @@ destructive actions used only by destroy-dev or the `ROLLBACK_COMPLETE` cleanup;
 | CloudFormation | `CreateChangeSet`, `DescribeChangeSet`, `ExecuteChangeSet`, `DeleteChangeSet`, `ListChangeSets`, `CreateStack`, `UpdateStack`, `GetStackPolicy`, `SetStackPolicy`, `UpdateTerminationProtection` (nested stack handler, caller credentials), `DescribeStacks`, `DescribeStackEvents`, `DescribeStackResource`, `DescribeStackResources`, `ListStackResources`, `GetTemplate`, `GetTemplateSummary`, `DetectStackDrift`, `DetectStackResourceDrift`, `DescribeStackResourceDrifts`, `TagResource`, `UntagResource`; `DeleteStack` *dev-only* (also needed when a child stack goes away, for example `AiHostEnabled` switched off: in prod that change stops red and the owner removes the child) | `stk-useast2-oecalc-certificates-<env>`, `stk-useast2-oecalc-api-hostname-<env>` and its nested stacks (`...-<env>-*`), their change sets |
 | CloudFormation | `ValidateTemplate`, `DescribeStackDriftDetectionStatus`, `ListStacks` | `*` |
 | Resource Groups Tagging | `tag:GetResources` (post-destroy check of Destroy DEV) | `*` |
-| S3 (packaging) | `PutObject`, `GetObject`, `ListBucket` (prefix condition), `GetBucketLocation`; `HeadBucket` (ownership check before packaging) needs `s3:ListBucket` on the bucket without the prefix condition (the request carries no prefix). Baseline: add the condition `s3:ResourceAccount` = the account itself to this statement (the bucket name is predictable) | packaging bucket, repository prefix |
+| S3 (packaging) | `PutObject`, `GetObject`, `ListBucket` (prefix condition), `GetBucketLocation`; `HeadBucket` (ownership check before packaging) needs `s3:ListBucket` on the bucket without the prefix condition (the request carries no prefix) | packaging bucket (SAM artifacts add-on), repository prefix |
+| SSM (packaging) | `GetParameter` | `/addons/org/sam-artifacts/bucket-name` |
 | ACM | `RequestCertificate`, `DescribeCertificate`, `ListCertificates`, `AddTagsToCertificate`, `RemoveTagsFromCertificate`, `ListTagsForCertificate`, `UpdateCertificateOptions`, `DeleteCertificate` (also prod: CloudFormation deletes a failed certificate without stable state on the next operation; scope with `aws:ResourceTag/repo-name` if supported) | account certificates |
 | SSM | `GetParameter`, `GetParameters`, `GetParametersByPath` | `/oecalc/<env>/api-backends` and `/*` |
 | SSM | `PutParameter`, `DeleteParameter`, `DeleteParameters`, `GetParameter(s)`, `GetParametersByPath`, `AddTagsToResource`, `RemoveTagsFromResource`, `ListTagsForResource` | `/oecalc/<env>/dns-contract` and `/*` |

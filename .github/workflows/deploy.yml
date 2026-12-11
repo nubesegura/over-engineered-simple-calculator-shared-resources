@@ -86,7 +86,6 @@ jobs:
           if [ "$(value AiHostEnabled)" = "true" ]; then hosts="$hosts,ai"; flags="$flags --ai"; fi
           {
             echo "stack=stk-$(value StrippedRegion)-$(value Context)-api-hostname-$ENVIRONMENT"
-            echo "stripped-region=$(value StrippedRegion)"
             echo "context=$(value Context)"
             echo "web-domain=$(value WebDomainName)"
             echo "hosts=$hosts"
@@ -209,20 +208,24 @@ jobs:
             --registry-file "$RUNNER_TEMP/registry.json" > "$RUNNER_TEMP/contract-preview.json"
           echo "Registry and contract checked; nothing was written"
 
-      # The baseline packaging bucket (one per account, OD5 = A). Its name is built at run time from the
-      # account secret and the pattern of docs/architecture.md; it is masked and never printed.
+      # The packaging bucket is the account add-on "SAM artifacts" bucket of the baseline (one per account and
+      # Region). Its name is never derived from a pattern: it is read from the SSM parameter that the add-on
+      # publishes, masked and never printed.
       - name: Package the nested templates
         if: steps.front.outputs.iac-tool == 'cloudformation'
         env:
           AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
-          STRIPPED_REGION: ${{ steps.params.outputs.stripped-region }}
         run: |
-          bucket="bckt-${STRIPPED_REGION}-baseline-cfnartifacts-org-${AWS_ACCOUNT_ID}"
+          if ! bucket=$(aws ssm get-parameter --name /addons/org/sam-artifacts/bucket-name --query Parameter.Value --output text 2> "$RUNNER_TEMP/bucket-param.err") || [ -z "$bucket" ] || [ "$bucket" = "None" ]; then
+            # the stderr of a failed call holds only the error text (AccessDenied, ParameterNotFound), never the value
+            cat "$RUNNER_TEMP/bucket-param.err" >&2 || true
+            echo "::error::The parameter /addons/org/sam-artifacts/bucket-name is missing or unreadable in this account and Region; nothing was packaged. Owner action: roll out the account add-ons (SAM artifacts bucket)"
+            exit 1
+          fi
           echo "::add-mask::$bucket"
-          # The name is predictable: before anything is uploaded or read from it, prove that the bucket
-          # belongs to this account (a missing baseline bucket could be created by someone else).
+          # Before anything is uploaded or read from it, prove that the bucket belongs to this account.
           if ! aws s3api head-bucket --bucket "$bucket" --expected-bucket-owner "$AWS_ACCOUNT_ID" > /dev/null 2> "$RUNNER_TEMP/head-bucket.err"; then
-            echo "::error::The packaging bucket of the baseline does not exist in this account or is not owned by it; nothing was packaged. Owner action: check the account baseline"
+            echo "::error::The packaging bucket named by the add-on parameter does not exist in this account or is not owned by it; nothing was packaged. Owner action: check the account add-ons"
             exit 1
           fi
           aws cloudformation package --template-file aws/cloudformation/template.yaml \

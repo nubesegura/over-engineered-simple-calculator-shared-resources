@@ -127,12 +127,15 @@ jobs:
       # Scope: the IaC (CloudFormation, Terraform), the workflows and actions, and the scripts. Not scanned:
       # tests, fixtures, documentation and this file (it holds the patterns). In the scripts only the API
       # and template-type forms are rejected, because plan_guard.py names plan resource types to read them.
-      # A planted record, record set or change-resource-record-sets call fails the check.
+      # A planted record, record set or change-resource-record-sets call fails the check. A quoted 'route53' in
+      # aws/scripts is flagged on purpose (boto3 service names). The CLI form stops at a '#', so a comment after
+      # another command is not flagged. Known limit: a command continued with a backslash over several lines,
+      # or a service name built in a variable, can pass (line grep).
       - name: No Route 53 and no IAM or RAM resource
         run: |
           set -euo pipefail
           broad='AWS::Route53|aws_route53|route53|ROUTE53_ZONE_ID|HostedZoneId|AWS::IAM::|AWS::RAM::'
-          narrow='AWS::Route53|route53 +(change|list)-resource-record-sets|ChangeResourceRecordSets|client\(.route53|ROUTE53_ZONE_ID'
+          narrow='AWS::Route53|aws( +[^# ]+)* +route53 +[a-z-]+|ChangeResourceRecordSets|['"'"'"]route53['"'"'"]|ROUTE53_ZONE_ID'
           opts=(-rniE --include='*.yaml' --include='*.yml' --include='*.json' --include='*.tf' --include='*.hcl'
             --include='*.tfvars' --include='*.py' --include='*.sh' --exclude-dir=tests --exclude-dir=fixtures
             --exclude-dir=.terraform --exclude-dir=__pycache__ --exclude=ci.yml)
@@ -152,7 +155,13 @@ jobs:
           printf 'Type: AWS::Route53::RecordSet\n' > "$probe/aws/cloudformation/x.yaml"
           printf 'run: aws route53 change-resource-record-sets --hosted-zone-id z\n' > "$probe/.github/workflows/x.yml"
           printf 'aws route53 change-resource-record-sets\n' > "$probe/aws/scripts/x.sh"
-          for planted in aws/terraform/x.tf aws/cloudformation/x.yaml .github/workflows/x.yml aws/scripts/x.sh; do
+          printf 'aws --region us-east-2 route53 list-hosted-zones\n' > "$probe/aws/scripts/x2.sh"
+          printf 'boto3.client(service_name="route53")\n' > "$probe/aws/scripts/x3.py"
+          printf 'boto3.resource("route53")\n' > "$probe/aws/scripts/x4.py"
+          printf "boto3.client('route53')\\n" > "$probe/aws/scripts/x5.py"
+          printf 'aws --no-cli-pager route53 list-hosted-zones\n' > "$probe/aws/scripts/x6.sh"
+          for planted in aws/terraform/x.tf aws/cloudformation/x.yaml .github/workflows/x.yml aws/scripts/x.sh \
+            aws/scripts/x2.sh aws/scripts/x3.py aws/scripts/x4.py aws/scripts/x5.py aws/scripts/x6.sh; do
             rm -rf "$probe/case"
             mkdir -p "$probe/case/aws/cloudformation" "$probe/case/aws/terraform" "$probe/case/aws/scripts" "$probe/case/.github/workflows" "$probe/case/.github/actions"
             cp "$probe/$planted" "$probe/case/$planted"
@@ -161,6 +170,13 @@ jobs:
               exit 1
             fi
           done
+          rm -rf "$probe/case"
+          mkdir -p "$probe/case/aws/cloudformation" "$probe/case/aws/terraform" "$probe/case/aws/scripts" "$probe/case/.github/workflows" "$probe/case/.github/actions"
+          printf 'aws ec2 describe-instances  # route53 is not used\n' > "$probe/case/aws/scripts/clean.sh"
+          if ! (cd "$probe/case" && scan >/dev/null 2>&1); then
+            echo "::error::The check flagged a comment that only mentions route53 after another command"
+            exit 1
+          fi
           rm -rf "$probe"
           if ! scan; then
             echo "::error::Route 53, hosted zone, IAM or RAM reference found (see the lines above)"
