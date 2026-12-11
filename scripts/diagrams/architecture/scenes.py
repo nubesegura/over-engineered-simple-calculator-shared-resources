@@ -1267,8 +1267,8 @@ node(
     "data",
     "s3-bucket",
     "Packaging bucket",
-    "baseline, one per account",
-    "bckt-useast2-baseline-cfnartifacts-org-<account-id>, created by the baseline repository. The name is built at run time from the account secret and masked in the log.",
+    "add-on, one per account",
+    "The SAM artifacts bucket of the account add-ons. The name is read at run time from the SSM parameter /addons/org/sam-artifacts/bucket-name and masked in the log.",
 )
 node(
     "r_cs",

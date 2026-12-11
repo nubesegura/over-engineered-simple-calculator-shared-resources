@@ -338,7 +338,7 @@ new_stages = {
             ),
             task(
                 "Package nested templates",
-                "s3api head-bucket with --expected-bucket-owner first: a bucket that is missing or owned by another account stops the run, nothing packaged. Then aws cloudformation package uploads nested/alerts.yaml and nested/monitoring.yaml to the baseline bucket bckt-useast2-baseline-cfnartifacts-org-<account-id> (name masked), prefix of this repository and <env>.",
+                "The bucket name is read from SSM (a missing parameter stops the run); then s3api head-bucket with --expected-bucket-owner: a bucket that is missing or owned by another account stops the run, nothing packaged. Then aws cloudformation package uploads nested/alerts.yaml and nested/monitoring.yaml to the add-on SAM artifacts bucket (name read from SSM /addons/org/sam-artifacts/bucket-name and masked), prefix of this repository and <env>.",
                 "Package the nested templates",
                 CFN,
             ),
