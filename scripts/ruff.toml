@@ -1,0 +1,23 @@
+# Ruff configuration of the repository scripts (diagram builders and their tests).
+# aws/scripts/ruff.toml extends it, so the plan guard helpers and their tests use the same rules.
+line-length = 100
+target-version = "py314"
+# drawio_lib.py is the vendored copy of the diagram-standards library: kept byte-identical to it.
+extend-exclude = [".venv", "diagrams/drawio_lib.py"]
+
+[lint]
+select = ["E", "F", "W", "I", "N", "B", "S", "UP", "SIM"]
+
+[lint.per-file-ignores]
+# Page text of the scenario and pipeline pages: each sentence stays on one line, so a change of
+# wording shows as one line in a diff.
+"diagrams/architecture/scenes.py" = ["E501"]
+"diagrams/architecture/stacks.py" = ["E501"]
+"diagrams/workflows/stages.py" = ["E501"]
+"diagrams/workflows/scenarios.py" = ["E501"]
+"tests/**" = [
+    "S101",  # pytest uses plain asserts
+    # test_diagrams.py runs each builder in a child interpreter (sys.executable) with a fixed
+    # argument list from its own table and no shell: S603 is a false positive there.
+    "S603",
+]

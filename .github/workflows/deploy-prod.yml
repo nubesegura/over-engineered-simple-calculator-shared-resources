@@ -1,0 +1,42 @@
+name: Deploy PROD
+
+# Gitflow: a push to main that changes the infrastructure deploys prod (only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys). The "prod" GitHub environment
+# should have required reviewers, so the apply waits for a manual approval. A weight is a GitHub
+# environment variable: after changing API_WEIGHT_<NAME> run this workflow by hand.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - aws/terraform/environments/**
+      - aws/terraform/modules/**
+      - aws/cloudformation/**
+      - aws/scripts/**
+      - .github/workflows/**
+      - .github/actions/**
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# Same group as every workflow of the environment (deploy, drift check, destroy, certificates).
+concurrency:
+  group: iac-prod
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    # A push deploys only when the repository variable DEPLOY_ON_PUSH is 'true'; a manual run always deploys.
+    if: github.event_name == 'workflow_dispatch' || vars.DEPLOY_ON_PUSH == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      environment: prod
+    secrets:
+      ROLE_ARN: ${{ secrets.ROLE_ARN }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+      SUPPORT_EMAIL: ${{ secrets.SUPPORT_EMAIL }}

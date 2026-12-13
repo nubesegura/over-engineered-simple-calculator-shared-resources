@@ -1,0 +1,251 @@
+name: CI
+
+# Quality gates. Runs on every pull request of the gitflow branches and is reused by the
+# deploy workflows, so nothing is applied unless the same checks pass on the pushed commit.
+on:
+  pull_request:
+    branches:
+      - develop
+      - main
+  workflow_call:
+
+permissions:
+  contents: read
+
+# A direct pull request run shares one group per ref, so a newer push to the PR cancels the older
+# run. Every other run (a call through workflow_call, where github.workflow is the name of the
+# caller) gets its own group from the run id: it never waits for, never replaces and is never
+# cancelled by another run, so no pending deploy run is dropped. The literal workflow name below
+# must follow a rename of this file's `name:`; if it does not, PR runs simply stop cancelling.
+concurrency:
+  group: ${{ github.workflow == 'CI' && github.event_name == 'pull_request' && format('ci-pr-{0}', github.ref) || format('ci-run-{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  TERRAFORM_VERSION: "1.16.2"
+  TERRAGRUNT_VERSION: "1.1.5"
+
+jobs:
+  iac:
+    name: IaC (format and team standards)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup IaC Tooling
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: ${{ env.TERRAFORM_VERSION }}
+          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
+
+      - name: Terraform Format
+        run: terraform fmt -check -recursive aws/terraform/modules
+
+      - name: Terragrunt HCL Format
+        working-directory: aws/terraform/environments
+        run: terragrunt hcl fmt --check
+
+      - name: Validate mandatory tags in root.hcl
+        working-directory: aws/terraform/environments
+        run: |
+          REPO_NAME="${{ github.event.repository.name }}"
+          for key in team-owner project-name app-name repo-name env-type; do
+            if ! grep -qE "^\s*\"$key\"\s*=" root.hcl; then
+              echo "::error file=aws/terraform/environments/root.hcl::Mandatory tag '$key' is missing from mandatory_tags"
+              exit 1
+            fi
+          done
+          if ! grep -qE "\"repo-name\"\s*=\s*\"$REPO_NAME\"" root.hcl; then
+            echo "::error file=aws/terraform/environments/root.hcl::Tag 'repo-name' does not match the repository name ($REPO_NAME)"
+            exit 1
+          fi
+          echo "Mandatory tags present; repo-name = $REPO_NAME"
+
+      - name: Validate S3 remote state
+        working-directory: aws/terraform/environments
+        run: |
+          if ! grep -qE '^\s*backend\s*=\s*"s3"' root.hcl; then
+            echo "::error file=aws/terraform/environments/root.hcl::The S3 remote_state backend is missing or commented out"
+            exit 1
+          fi
+          echo "S3 remote state configured"
+
+  terraform-validate:
+    name: Terraform (validate, no credentials)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup IaC Tooling
+        uses: ./.github/actions/setup-iac
+        with:
+          terraform-version: ${{ env.TERRAFORM_VERSION }}
+          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
+
+      - name: Validate Modules
+        run: |
+          set -euo pipefail
+          for module in certificates api-hostname; do
+            echo "::group::terraform validate aws/terraform/modules/$module"
+            terraform -chdir="aws/terraform/modules/$module" init -backend=false -input=false
+            terraform -chdir="aws/terraform/modules/$module" validate
+            echo "::endgroup::"
+          done
+
+  cloudformation:
+    name: CloudFormation (lint, packaging check, no DNS rule)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: scripts/requirements-dev.txt
+
+      - name: Install Dependencies
+        run: python -m pip install -r scripts/requirements-dev.txt cfn-lint==1.50.1
+
+      # W3002 only says that a local TemplateURL needs `aws cloudformation package`, which the deploy
+      # workflow runs; the packaging check below proves every local file exists.
+      - name: cfn-lint (root, nested and certificates templates)
+        run: |
+          cfn-lint --ignore-checks W3002 -- \
+            aws/cloudformation/template.yaml \
+            aws/cloudformation/nested/*.yaml \
+            aws/cloudformation/certificates.yaml
+
+      - name: Template rules and packaging check (every TemplateURL is a local file)
+        run: python -m pytest aws/scripts/tests/test_templates.py -v
+
+      # Spec 006: this repository neither reads nor writes Route 53 and creates no IAM or RAM resource.
+      # Scope: the IaC (CloudFormation, Terraform), the workflows and actions, and the scripts. Not scanned:
+      # tests, fixtures, documentation and this file (it holds the patterns). In the scripts only the API
+      # and template-type forms are rejected, because plan_guard.py names plan resource types to read them.
+      # A planted record, record set or change-resource-record-sets call fails the check. A quoted 'route53' in
+      # aws/scripts is flagged on purpose (boto3 service names). The CLI form stops at a '#', so a comment after
+      # another command is not flagged. Known limit: a command continued with a backslash over several lines,
+      # or a service name built in a variable, can pass (line grep).
+      - name: No Route 53 and no IAM or RAM resource
+        run: |
+          set -euo pipefail
+          broad='AWS::Route53|aws_route53|route53|ROUTE53_ZONE_ID|HostedZoneId|AWS::IAM::|AWS::RAM::'
+          narrow='AWS::Route53|aws( +[^# ]+)* +route53 +[a-z-]+|ChangeResourceRecordSets|['"'"'"]route53['"'"'"]|ROUTE53_ZONE_ID'
+          opts=(-rniE --include='*.yaml' --include='*.yml' --include='*.json' --include='*.tf' --include='*.hcl'
+            --include='*.tfvars' --include='*.py' --include='*.sh' --exclude-dir=tests --exclude-dir=fixtures
+            --exclude-dir=.terraform --exclude-dir=__pycache__ --exclude=ci.yml)
+          scan() { # returns 1 when a reference is found, 0 when clean; a grep error (rc 2, e.g. a missing path) stops the job
+            local found=0 rc=0
+            grep "${opts[@]}" "$broad" aws/cloudformation aws/terraform .github/workflows .github/actions || rc=$?
+            if [ "$rc" -eq 0 ]; then found=1; elif [ "$rc" -ne 1 ]; then exit 2; fi
+            rc=0
+            grep "${opts[@]}" "$narrow" aws/scripts || rc=$?
+            if [ "$rc" -eq 0 ]; then found=1; elif [ "$rc" -ne 1 ]; then exit 2; fi
+            return "$found"
+          }
+          # Negative test: each planted form must be caught, so the check cannot pass by searching nothing.
+          probe=$(mktemp -d)
+          mkdir -p "$probe/aws/cloudformation" "$probe/aws/terraform" "$probe/aws/scripts" "$probe/.github/workflows" "$probe/.github/actions"
+          printf 'resource "aws_route53_record" "x" {}\n' > "$probe/aws/terraform/x.tf"
+          printf 'Type: AWS::Route53::RecordSet\n' > "$probe/aws/cloudformation/x.yaml"
+          printf 'run: aws route53 change-resource-record-sets --hosted-zone-id z\n' > "$probe/.github/workflows/x.yml"
+          printf 'aws route53 change-resource-record-sets\n' > "$probe/aws/scripts/x.sh"
+          printf 'aws --region us-east-2 route53 list-hosted-zones\n' > "$probe/aws/scripts/x2.sh"
+          printf 'boto3.client(service_name="route53")\n' > "$probe/aws/scripts/x3.py"
+          printf 'boto3.resource("route53")\n' > "$probe/aws/scripts/x4.py"
+          printf "boto3.client('route53')\\n" > "$probe/aws/scripts/x5.py"
+          printf 'aws --no-cli-pager route53 list-hosted-zones\n' > "$probe/aws/scripts/x6.sh"
+          for planted in aws/terraform/x.tf aws/cloudformation/x.yaml .github/workflows/x.yml aws/scripts/x.sh \
+            aws/scripts/x2.sh aws/scripts/x3.py aws/scripts/x4.py aws/scripts/x5.py aws/scripts/x6.sh; do
+            rm -rf "$probe/case"
+            mkdir -p "$probe/case/aws/cloudformation" "$probe/case/aws/terraform" "$probe/case/aws/scripts" "$probe/case/.github/workflows" "$probe/case/.github/actions"
+            cp "$probe/$planted" "$probe/case/$planted"
+            if (cd "$probe/case" && scan >/dev/null 2>&1); then
+              echo "::error::The check did not catch a planted reference in $planted"
+              exit 1
+            fi
+          done
+          rm -rf "$probe/case"
+          mkdir -p "$probe/case/aws/cloudformation" "$probe/case/aws/terraform" "$probe/case/aws/scripts" "$probe/case/.github/workflows" "$probe/case/.github/actions"
+          printf 'aws ec2 describe-instances  # route53 is not used\n' > "$probe/case/aws/scripts/clean.sh"
+          if ! (cd "$probe/case" && scan >/dev/null 2>&1); then
+            echo "::error::The check flagged a comment that only mentions route53 after another command"
+            exit 1
+          fi
+          rm -rf "$probe"
+          if ! scan; then
+            echo "::error::Route 53, hosted zone, IAM or RAM reference found (see the lines above)"
+            exit 1
+          fi
+          echo "No Route 53, hosted zone, IAM or RAM reference in aws/cloudformation, aws/terraform, .github and aws/scripts"
+
+  workflows:
+    name: Workflows (actionlint, shellcheck)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: actionlint
+        run: |
+          set -euo pipefail
+          bash <(curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+
+      - name: shellcheck (versioned shell scripts)
+        run: |
+          set -euo pipefail
+          mapfile -t scripts < <(git ls-files '*.sh')
+          if [ "${#scripts[@]}" -eq 0 ]; then
+            echo "No versioned shell scripts"
+          else
+            shellcheck "${scripts[@]}"
+          fi
+
+  plan-guard-tests:
+    name: Plan guard (unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Install test dependencies
+        run: python -m pip install -r scripts/requirements-dev.txt
+
+      - name: Test aws/scripts (plan guard and local helper)
+        run: python -m pytest aws/scripts/tests -v
+
+  docs:
+    name: Docs (diagram builders, lint, tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: scripts/requirements-dev.txt
+
+      - name: Install Dependencies
+        run: python -m pip install -r scripts/requirements-dev.txt
+
+      - name: Ruff (lint and format)
+        run: |
+          ruff check scripts aws/scripts
+          ruff format --check scripts aws/scripts
+
+      - name: Pytest (diagram builders --check)
+        run: python -m pytest scripts/tests

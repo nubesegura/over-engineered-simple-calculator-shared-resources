@@ -1,0 +1,15 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "ApiCertificate",
+        "ResourceType": "AWS::CertificateManager::Certificate",
+        "Replacement": "True"
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AiMonitoringStack",
+        "ResourceType": "AWS::CloudFormation::Stack"
+      }
+    }
+  ]
+}

@@ -1,0 +1,208 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Root stack of the shared API edge of Over-Engineered Simple Calculator (api, ws and ai hostnames): it only nests the
+  alerts stack and one monitoring stack per certificate. Certificates live in certificates.yaml (own stack and
+  workflow); DNS records are not managed here (the DNS repository applies the DNS contract). Stack name:
+  stk-useast2-oecalc-api-hostname-<env>. The TemplateURLs are local paths rewritten by `aws cloudformation package`.
+  Terraform / Terragrunt twin: aws/terraform/environments/<env>/us-east-2/edge/api-hostname (see PARITY-REPORT.md).
+  Only ONE tool may own an environment at a time.
+
+# Inputs
+#   Versioned (parameters/<env>-<region>.json): EnvironmentType, Context, StrippedRegion, WebDomainName,
+#     WsHostEnabled, AiHostEnabled.
+#   Deploy time only (never in versioned files): SupportEmail (secret SUPPORT_EMAIL) and the three certificate ARNs,
+#     read from the SSM pointers by the fail-fast step of the deploy workflow.
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment tier; always the last segment of every resource name
+    AllowedValues: [dev, qa, prod]
+
+  Context:
+    Type: String
+    Description: Functional context shared by every resource of the project (naming convention segment)
+    Default: oecalc
+    AllowedPattern: '^[a-z0-9]+$'
+    ConstraintDescription: must contain only lowercase letters and digits.
+
+  StrippedRegion:
+    Type: String
+    Description: Deployment region without hyphens, used in resource names (us-east-2 -> useast2)
+    AllowedPattern: '^[a-z]+[0-9]+$'
+    ConstraintDescription: must be the region name without hyphens, for example useast2.
+
+  WebDomainName:
+    Type: String
+    Description: Public domain name of the web page; the API hostname is api.<WebDomainName>
+    AllowedPattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+    ConstraintDescription: must be a lowercase domain name.
+
+  SupportEmail:
+    Type: String
+    NoEcho: true
+    Description: Email that receives the certificate expiry alerts (GitHub environment secret SUPPORT_EMAIL). Passed at deploy time.
+    AllowedPattern: '^[^@ ]+@[^@ ]+$'
+    ConstraintDescription: must be an email address.
+
+  WsHostEnabled:
+    Type: String
+    Description: Monitor the ws.<web domain> certificate (true in dev, false in prod)
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+  AiHostEnabled:
+    Type: String
+    Description: Monitor the ai.<web domain> certificate (true in dev, false in prod)
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+  ApiCertificateArn:
+    Type: String
+    Description: ARN of the issued api certificate (value of the SSM pointer, passed at run time by the deploy workflow)
+    AllowedPattern: '^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[a-f0-9-]+$'
+
+  WsCertificateArn:
+    Type: String
+    Description: ARN of the issued ws certificate; empty when WsHostEnabled is false
+    Default: ''
+
+  AiCertificateArn:
+    Type: String
+    Description: ARN of the issued ai certificate; empty when AiHostEnabled is false
+    Default: ''
+
+  TeamOwner:
+    Type: String
+    Description: Value of the tag team-owner
+    Default: nube-segura
+
+  ProjectName:
+    Type: String
+    Description: Value of the tag project-name
+    Default: over-engineered-calculator
+
+  AppName:
+    Type: String
+    Description: Value of the tag app-name
+    Default: calc-shared
+
+  RepoName:
+    Type: String
+    Description: Value of the tag repo-name
+    Default: over-engineered-simple-calculator-shared-resources
+
+Conditions:
+  IsWsHostEnabled: !Equals [!Ref WsHostEnabled, 'true']
+  IsAiHostEnabled: !Equals [!Ref AiHostEnabled, 'true']
+
+Resources:
+  AlertsStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: nested/alerts.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        StrippedRegion: !Ref StrippedRegion
+        TeamOwner: !Ref TeamOwner
+        ProjectName: !Ref ProjectName
+        AppName: !Ref AppName
+        RepoName: !Ref RepoName
+        SupportEmail: !Ref SupportEmail
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  ApiMonitoringStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: nested/monitoring.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        StrippedRegion: !Ref StrippedRegion
+        TeamOwner: !Ref TeamOwner
+        ProjectName: !Ref ProjectName
+        AppName: !Ref AppName
+        RepoName: !Ref RepoName
+        HostLabel: api
+        WebDomainName: !Ref WebDomainName
+        CertificateArn: !Ref ApiCertificateArn
+        AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  WsMonitoringStack:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsWsHostEnabled
+    Properties:
+      TemplateURL: nested/monitoring.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        StrippedRegion: !Ref StrippedRegion
+        TeamOwner: !Ref TeamOwner
+        ProjectName: !Ref ProjectName
+        AppName: !Ref AppName
+        RepoName: !Ref RepoName
+        HostLabel: ws
+        WebDomainName: !Ref WebDomainName
+        CertificateArn: !Ref WsCertificateArn
+        AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  AiMonitoringStack:
+    Type: AWS::CloudFormation::Stack
+    Condition: IsAiHostEnabled
+    Properties:
+      TemplateURL: nested/monitoring.yaml
+      Parameters:
+        EnvironmentType: !Ref EnvironmentType
+        Context: !Ref Context
+        StrippedRegion: !Ref StrippedRegion
+        TeamOwner: !Ref TeamOwner
+        ProjectName: !Ref ProjectName
+        AppName: !Ref AppName
+        RepoName: !Ref RepoName
+        HostLabel: ai
+        WebDomainName: !Ref WebDomainName
+        CertificateArn: !Ref AiCertificateArn
+        AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType

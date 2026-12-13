@@ -1,0 +1,14 @@
+{
+  "/oecalc/dev/api-backends/sls/dns-name": "d-sls111.execute-api.us-east-2.amazonaws.com",
+  "/oecalc/dev/api-backends/sls/hosted-zone-id": "ZSLSZONE1234",
+  "/oecalc/dev/api-backends/ecs/dns-name": "dualstack.alb-ecs.us-east-2.elb.amazonaws.com",
+  "/oecalc/dev/api-backends/ecs/hosted-zone-id": "ZECSZONE1234",
+  "/oecalc/dev/api-backends/ws/dns-name": "d-ws222.execute-api.us-east-2.amazonaws.com",
+  "/oecalc/dev/api-backends/ws/hosted-zone-id": "ZWSZONE1234",
+  "/oecalc/dev/api-backends/ai/dns-name": "dualstack.alb-ai.us-east-2.elb.amazonaws.com",
+  "/oecalc/dev/api-backends/ai/hosted-zone-id": "ZAIZONE1234",
+  "/oecalc/dev/api-backends/eks/dns-name": "none",
+  "/oecalc/dev/api-backends/eks/hosted-zone-id": "none",
+  "/oecalc/dev/api-backends/ec2/dns-name": "",
+  "/oecalc/dev/api-backends/ec2/hosted-zone-id": "ZEC2ZONE1234"
+}

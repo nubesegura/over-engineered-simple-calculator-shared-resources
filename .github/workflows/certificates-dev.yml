@@ -1,0 +1,24 @@
+name: Certificates DEV
+
+# Manual only. Requests or updates the ACM certificates of dev, publishes their validation records
+# in the DNS contract and waits until they are issued. Runs from develop (checked in the front checks).
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+# Same group as every workflow of the environment (deploy, drift check, destroy, certificates).
+concurrency:
+  group: iac-dev
+  cancel-in-progress: false
+
+jobs:
+  certificates:
+    uses: ./.github/workflows/certificates.yml
+    with:
+      environment: dev
+    secrets:
+      ROLE_ARN: ${{ secrets.ROLE_ARN }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}

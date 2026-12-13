@@ -1,0 +1,102 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Alerts child stack of the API hostname root stack: SNS topic, its policy and the email subscription for the
+  certificate expiry alarms. No customer key on the topic: an AWS managed key (alias/aws/sns) would block
+  CloudWatch from publishing to it.
+
+Parameters:
+  EnvironmentType:
+    Type: String
+    Description: Environment tier; always the last segment of every resource name
+    AllowedValues: [dev, qa, prod]
+
+  Context:
+    Type: String
+    Description: Functional context shared by every resource of the project (naming convention segment)
+    Default: oecalc
+
+  StrippedRegion:
+    Type: String
+    Description: Deployment region without hyphens, used in resource names (us-east-2 -> useast2)
+
+  SupportEmail:
+    Type: String
+    NoEcho: true
+    Description: Email that receives the certificate expiry alerts (GitHub environment secret SUPPORT_EMAIL). Passed at deploy time.
+    AllowedPattern: '^[^@ ]+@[^@ ]+$'
+    ConstraintDescription: must be an email address.
+
+  TeamOwner:
+    Type: String
+    Description: Value of the tag team-owner
+    Default: nube-segura
+
+  ProjectName:
+    Type: String
+    Description: Value of the tag project-name
+    Default: over-engineered-calculator
+
+  AppName:
+    Type: String
+    Description: Value of the tag app-name
+    Default: calc-shared
+
+  RepoName:
+    Type: String
+    Description: Value of the tag repo-name
+    Default: over-engineered-simple-calculator-shared-resources
+
+Resources:
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'sns-${StrippedRegion}-${Context}-api-alerts-${EnvironmentType}'
+      Tags:
+        - Key: team-owner
+          Value: !Ref TeamOwner
+        - Key: project-name
+          Value: !Ref ProjectName
+        - Key: app-name
+          Value: !Ref AppName
+        - Key: repo-name
+          Value: !Ref RepoName
+        - Key: env-type
+          Value: !Ref EnvironmentType
+
+  AlertsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: sns:Publish
+            Resource: !Ref AlertsTopic
+            Condition:
+              Bool:
+                aws:SecureTransport: 'false'
+
+  AlertsEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref SupportEmail
+
+Outputs:
+  AlertsTopicArn:
+    Description: ARN of the alerts topic, used by the monitoring child stacks
+    Value: !Ref AlertsTopic

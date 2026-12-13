@@ -1,0 +1,8 @@
+{
+  "API_WEIGHT_SLS": "100",
+  "API_WEIGHT_ECS": "50",
+  "API_WEIGHT_EKS": "",
+  "web_domain": "example.test",
+  "ws_enabled": true,
+  "ai_enabled": true
+}

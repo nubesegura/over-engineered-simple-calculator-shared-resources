@@ -1,0 +1,14 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Remove",
+        "LogicalResourceId": "WsCertificateArnParameter",
+        "ResourceType": "AWS::SSM::Parameter"
+      }
+    }
+  ]
+}

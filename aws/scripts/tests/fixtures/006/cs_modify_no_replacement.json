@@ -1,0 +1,23 @@
+{
+  "ChangeSetName": "<change-set>",
+  "Status": "CREATE_COMPLETE",
+  "Changes": [
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "AlertsTopic",
+        "ResourceType": "AWS::SNS::Topic",
+        "Replacement": "False"
+      }
+    },
+    {
+      "Type": "Resource",
+      "ResourceChange": {
+        "Action": "Modify",
+        "LogicalResourceId": "CertExpiry30dAlarm",
+        "ResourceType": "AWS::CloudWatch::Alarm"
+      }
+    }
+  ]
+}
