@@ -89,7 +89,9 @@ class AwsGateApi:
         return self._cfn.stack_status(stack)
 
     def stack_certificate_arn(self, stack: str, host: str) -> str | None:
-        return self._cfn.stack_resources(stack).get(f"{host.capitalize()}Certificate")
+        default = f"{host.capitalize()}Certificate"
+        logical_id = edge_inputs.CERTIFICATE_LOGICAL_IDS.get(host, default)
+        return self._cfn.stack_resources(stack).get(logical_id)
 
     def find_certificate_arns(self, domain: str, name_tag: str) -> list[str]:
         arns = [

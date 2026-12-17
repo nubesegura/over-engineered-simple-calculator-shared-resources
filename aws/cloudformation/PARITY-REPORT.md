@@ -42,8 +42,8 @@ The template creates the same resources, with the same names, SSM contracts and 
 | `aws_cloudwatch_metric_alarm.certificate_expiry["30"/"7"]` | `ApiCertExpiry{30,7}dAlarm` | `AWS::CloudWatch::Alarm` | `Fn::ForEach`; `alrm-useast2-oecalc-api-cert-expiry-<N>d-<env>`; ACM-03 (30 and 7 days, `LessThanOrEqualToThreshold`, Minimum, period 86400, one period, `notBreaching`); same in both tools |
 | `terraform_data.weights_guard` | `Rules.WeightsGuard` | - | Also enforced by the deploy script before any AWS call |
 | `aws_route53_record.api["sls"/"ecs"/"eks"/"ec2"]` | `ApiRecordSls`, `ApiRecordEcs`, `ApiRecordEks`, `ApiRecordEc2` | `AWS::Route53::RecordSet` | Weighted A alias, `SetIdentifier` = backend name, `EvaluateTargetHealth: false`; Condition: both registry values non-empty |
-| `aws_acm_certificate.ws[0]` | `WsCertificate` | `AWS::CertificateManager::Certificate` | Condition `IsWsHostEnabled`; tag `Name=acm-useast2-oecalc-ws-<env>` |
-| `aws_route53_record.ws_validation[...]`, `aws_acm_certificate_validation.ws[0]` | (owned by `WsCertificate`) | - | As for the api certificate |
+| `aws_acm_certificate.ws[0]` | `WssCertificate` | `AWS::CertificateManager::Certificate` | Condition `IsWsHostEnabled`; tag `Name=acm-useast2-oecalc-ws-<env>` |
+| `aws_route53_record.ws_validation[...]`, `aws_acm_certificate_validation.ws[0]` | (owned by `WssCertificate`) | - | As for the api certificate |
 | `aws_ssm_parameter.ws_certificate_arn[0]` | `WsCertificateArnParameter` | `AWS::SSM::Parameter` | `/oecalc/<env>/ws-certificate-arn`, Condition `IsWsHostEnabled` |
 | `aws_cloudwatch_metric_alarm.ws_certificate_expiry[...]` | `WsCertExpiry{30,7}dAlarm` | `AWS::CloudWatch::Alarm` | Condition `IsWsHostEnabled`; same topic, no new subscription |
 | `aws_route53_record.ws[0]` | `WsRecord` | `AWS::Route53::RecordSet` | Simple A alias; Condition `IsWsRecordEnabled` (switch on and both ws registry values present) |

@@ -56,11 +56,11 @@ class ChangeSetGuardTest(unittest.TestCase):
             self.assertIn("ApiCertificate", err)
         self.assertIn("certificate", run("certificates", "certificate_replace")[2].lower())
 
-    def test_wss_move_replaces_only_the_ws_certificate(self):
+    def test_wss_move_removes_only_the_old_ws_certificate(self):
         # Temporary exception of the ws -> wss host move (remove with the guard exception).
         for mode in ("main", "certificates"):
-            self.assertEqual(run(mode, "ws_certificate_replace")[0], 0, mode)
-            self.assertEqual(run(mode, "ws_certificate_remove")[0], 1, mode)
+            self.assertEqual(run(mode, "ws_certificate_remove")[0], 0, mode)
+            self.assertEqual(run(mode, "ws_certificate_replace")[0], 1, mode)
 
     def test_pointer_remove_fails_and_is_named(self):
         code, _, err = run("certificates", "pointer_remove")

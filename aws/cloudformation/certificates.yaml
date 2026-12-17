@@ -110,7 +110,9 @@ Resources:
         repo-name: !Ref RepoName
         env-type: !Ref EnvironmentType
 
-  WsCertificate:
+  # Logical id WssCertificate (was WsCertificate): the stack deploys with rollback disabled, which
+  # refuses replacement updates, so the host move adds a new certificate and removes the old one.
+  WssCertificate:
     Type: AWS::CertificateManager::Certificate
     Condition: IsWsHostEnabled
     DeletionPolicy: Delete
@@ -141,7 +143,7 @@ Resources:
       Description: !Sub 'ARN of the regional ACM certificate for wss.${WebDomainName}'
       Type: String
       Tier: Standard
-      Value: !Ref WsCertificate
+      Value: !Ref WssCertificate
       Tags:
         Name: !Sub 'ssmp-${StrippedRegion}-${Context}-ws-certificate-arn-${EnvironmentType}'
         team-owner: !Ref TeamOwner

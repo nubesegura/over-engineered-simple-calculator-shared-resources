@@ -28,6 +28,8 @@ CERTIFICATE_HOSTS = ("ai", "api", "ws")
 # logical ids; the DNS label is what users and the backends see). Dev moved ws.* to wss.*
 # (2026-12-17).
 HOST_LABELS = {"ws": "wss"}
+# Logical id of the certificate resource in certificates.yaml when it is not <Host>Certificate.
+CERTIFICATE_LOGICAL_IDS = {"ws": "WssCertificate"}
 
 
 def host_label(host: str) -> str:
