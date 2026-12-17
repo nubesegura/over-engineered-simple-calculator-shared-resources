@@ -5,15 +5,15 @@ check    Owner rule (2026-10-06, spec 006): a plan that deletes or replaces anyt
          with no exception. The Route 53 records are no longer managed here, so there are no
          exceptions. The refusal names certificates and SSM pointers apart from the rest. The
          same guard runs on the plans of both Terraform units (certificates and main).
-         Temporary exception (owner decision 2026-12-17, dev only, review and remove by 2027-01-31): the
-         host move ws.* -> wss.* replaces the ws certificate (WSS_MOVE_ADDRESS) and nothing else.
+         Temporary exception (owner decision 2026-12-17, dev only, review and remove by
+         2027-01-31): the host move ws.* -> wss.* replaces the ws certificate
+         (WSS_MOVE_ADDRESS) and nothing else.
          Exit 0 = allowed, 1 = refused or unreadable plan.
 """
 
 import argparse
 import json
 import sys
-
 
 WSS_MOVE_ADDRESS = "aws_acm_certificate.ws[0]"
 REPLACE_ACTIONS = (["create", "delete"], ["delete", "create"])

@@ -25,7 +25,8 @@ _ENVIRONMENT = re.compile(r"[a-z][a-z0-9]{1,15}")
 _DOMAIN = re.compile(r"([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
 CERTIFICATE_HOSTS = ("ai", "api", "ws")
 # DNS label of a host when it differs from its name (the name keeps the SSM paths, pointers and
-# logical ids; the DNS label is what users and the backends see). Dev moved ws.* to wss.* (2026-12-17).
+# logical ids; the DNS label is what users and the backends see). Dev moved ws.* to wss.*
+# (2026-12-17).
 HOST_LABELS = {"ws": "wss"}
 
 
