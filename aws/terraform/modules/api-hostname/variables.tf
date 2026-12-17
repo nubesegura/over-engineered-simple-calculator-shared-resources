@@ -42,7 +42,7 @@ variable "certificate_expiry_alert_days" {
 variable "ws_host_enabled" {
   type        = bool
   default     = false
-  description = "Create the ws.<web domain> expiry alarms. Explicit per-environment switch (true in dev, false in prod), set in env.hcl; must match the switch of the certificates unit."
+  description = "Create the wss.<web domain> expiry alarms. Explicit per-environment switch (true in dev, false in prod), set in env.hcl; must match the switch of the certificates unit."
 }
 
 variable "api_certificate_arn" {

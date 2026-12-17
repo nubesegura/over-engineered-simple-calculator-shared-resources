@@ -33,6 +33,10 @@ CHILD_STACK_TYPE = "AWS::CloudFormation::Stack"
 POINTER_TYPE = "AWS::SSM::Parameter"
 _SAFE = re.compile(r"[A-Za-z0-9:_.-]{1,255}")
 _REFUSED_REPLACEMENT = ("True", "Conditional")
+# Temporary exception (owner decision 2026-12-17, dev only, review and remove by 2027-01-31):
+# the host moves from ws.* to wss.*, so ACM must replace the ws certificate (DomainName cannot
+# change in place). Only this logical id, only a Modify with Replacement True, never a Remove.
+WSS_MOVE_CERTIFICATE = "WsCertificate"
 
 
 class GuardError(Exception):
@@ -57,7 +61,18 @@ class Change:
         return "resource"
 
     @property
+    def wss_move(self) -> bool:
+        return (
+            self.resource_type == CERTIFICATE_TYPE
+            and self.logical_id == WSS_MOVE_CERTIFICATE
+            and self.action == "Modify"
+            and self.replacement == "True"
+        )
+
+    @property
     def refused(self) -> bool:
+        if self.wss_move:
+            return False
         return (
             self.action == "Remove"
             or self.replacement in _REFUSED_REPLACEMENT

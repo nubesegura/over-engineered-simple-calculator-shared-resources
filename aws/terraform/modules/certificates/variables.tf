@@ -31,5 +31,5 @@ variable "web_domain_name" {
 variable "ws_host_enabled" {
   type        = bool
   default     = false
-  description = "Create the ws.<web domain> certificate and its SSM pointer. Explicit per-environment switch (true in dev, false in prod), set in env.hcl."
+  description = "Create the wss.<web domain> certificate and its SSM pointer. Explicit per-environment switch (true in dev, false in prod), set in env.hcl."
 }

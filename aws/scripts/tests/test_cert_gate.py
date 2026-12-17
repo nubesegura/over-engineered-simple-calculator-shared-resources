@@ -179,7 +179,7 @@ class LocateTest(unittest.TestCase):
         code, out, _ = run(self.argv(), api)
         self.assertEqual(code, 0, out)
         entries = json.loads(read(self.records))
-        self.assertEqual([e["host"] for e in entries], [f"api.{DOMAIN}", f"ws.{DOMAIN}"])
+        self.assertEqual([e["host"] for e in entries], [f"api.{DOMAIN}", f"wss.{DOMAIN}"])
         self.assertEqual(entries[0]["type"], "CNAME")
         self.assertEqual(entries[0]["name"], f"_aaaa.api.{DOMAIN}.")
         self.assertIsNone(ARN_TEXT.search(out + read(self.records)))
@@ -212,7 +212,7 @@ class LocateTest(unittest.TestCase):
     def test_no_certificate_found_fails_naming_the_host(self):
         code, out, _ = run(self.argv("ws"), FakeApi())
         self.assertEqual(code, 1)
-        self.assertIn(f"ws.{DOMAIN}", out)
+        self.assertIn(f"wss.{DOMAIN}", out)
 
     def test_records_that_never_appear_stop_after_the_attempt_limit(self):
         api = issued_api("api", pointers=False)
@@ -274,7 +274,7 @@ class WaitTest(unittest.TestCase):
         code, out, _ = run(self.argv(minutes="1"), api, sleeps)
         self.assertEqual(code, 1)
         self.assertEqual(len(sleeps), 60 // cert_gate.POLL_SECONDS)
-        self.assertIn(f"ws.{DOMAIN}", out)
+        self.assertIn(f"wss.{DOMAIN}", out)
         self.assertIn(f"_aaaa.ws.{DOMAIN}", out)
         self.assertIn("CNAME", out)
         self.assertIn("_aaaa.bbbb.acm-validations.aws", out)

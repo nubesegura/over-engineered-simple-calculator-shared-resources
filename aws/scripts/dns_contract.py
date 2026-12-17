@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterable
 from typing import Any, cast
 
-from edge_inputs import AliasInputs, Target, ValidationInput
+from edge_inputs import AliasInputs, Target, ValidationInput, host_label
 
 SCHEMA_VERSION = 1
 PRODUCER = "shared-resources"
@@ -112,7 +112,7 @@ def build_alias_records(inputs: AliasInputs) -> list[Record]:
                 {
                     "id": f"alias-{target.name}",
                     "kind": "alias",
-                    "name": f"{target.name}.{inputs.web_domain}",
+                    "name": f"{host_label(target.name)}.{inputs.web_domain}",
                     "type": "A",
                     "alias": _alias(target),
                     "routing": "simple",

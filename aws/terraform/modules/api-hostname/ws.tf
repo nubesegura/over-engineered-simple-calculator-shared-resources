@@ -1,5 +1,5 @@
 # ---------------------------------------------------------
-# WebSocket host (ws.<web domain>): two expiry alarms (ACM-03) on the certificate of the certificates unit,
+# WebSocket host (wss.<web domain>): two expiry alarms (ACM-03) on the certificate of the certificates unit,
 # same topic as the api alarms. Everything here is behind var.ws_host_enabled (on in dev, off in prod).
 # ---------------------------------------------------------
 resource "aws_cloudwatch_metric_alarm" "ws_certificate_expiry" {
