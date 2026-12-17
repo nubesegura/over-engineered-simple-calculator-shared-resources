@@ -110,7 +110,7 @@ class WeightsTest(unittest.TestCase):
 
 class HostTest(unittest.TestCase):
     def test_hosts_inside_the_web_domain_pass(self):
-        edge_inputs.check_hosts("example.test", ["api.example.test", "ws.example.test"])
+        edge_inputs.check_hosts("example.test", ["api.example.test", "wss.example.test"])
 
     def test_web_domain_with_trailing_dot_or_uppercase_is_refused(self):
         for bad in ("example.test.", "Example.test", ""):
@@ -148,9 +148,16 @@ class ResolveTest(unittest.TestCase):
 
     def test_validation_entries_check_host_name_and_value(self):
         entries = edge_inputs.resolve_validation_inputs("example.test", load("validations.json"))
-        self.assertEqual([e.host for e in entries], ["api.example.test", "ws.example.test"])
+        self.assertEqual([e.host for e in entries], ["api.example.test", "wss.example.test"])
         self.assertEqual(entries[0].name, "_aaaa1111.api.example.test")
         self.assertEqual(entries[0].value, "_bbbb2222.cccc3333.acm-validations.aws")
+
+    def test_validation_entry_of_the_old_ws_label_is_refused(self):
+        bad = [
+            dict(load("validations.json")[1], host="ws.example.test", name="_x.ws.example.test.")
+        ]
+        with self.assertRaises(edge_inputs.InputError):
+            edge_inputs.resolve_validation_inputs("example.test", bad)
 
     def test_validation_entry_outside_the_web_domain_is_refused(self):
         bad = [dict(load("validations.json")[0], host="api.other.test")]

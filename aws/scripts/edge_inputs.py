@@ -186,7 +186,7 @@ def resolve_validation_inputs(web_domain: str, entries: Iterable[Any]) -> list[V
             raise InputError("a validation entry needs the text fields host, name and value")
         host = entry["host"]
         check_hosts(web_domain, [host])
-        if host.removesuffix(f".{web_domain}") not in CERTIFICATE_HOSTS:
+        if host.removesuffix(f".{web_domain}") not in {host_label(h) for h in CERTIFICATE_HOSTS}:
             raise InputError(f"host {host} is not one of the certificate hosts")
         if any(item.host == host for item in resolved):
             raise InputError(f"validation record of {host} appears twice")

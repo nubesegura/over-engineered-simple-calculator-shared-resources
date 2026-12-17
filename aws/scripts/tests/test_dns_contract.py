@@ -41,7 +41,7 @@ def by_id(records):
 class ValidationRecordsTest(unittest.TestCase):
     def test_fields_are_exactly_the_documented_ones(self):
         records = by_id(dns_contract.build_validation_records(validations()))
-        self.assertEqual(sorted(records), ["validation-api", "validation-ws"])
+        self.assertEqual(sorted(records), ["validation-api", "validation-wss"])
         self.assertEqual(
             records["validation-api"],
             {
