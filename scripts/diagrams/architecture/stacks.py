@@ -110,7 +110,7 @@ RESOURCES: dict[str, dict[str, tuple[str, str]]] = {
             "Pointer /oecalc/<env>/api-certificate-arn with the ARN of the api certificate: the contract with the backends. Created only once the certificate is ISSUED.",
             "c_papi",
         ),
-        "WsCertificate": (
+        "WssCertificate": (
             "Regional certificate of ws.<web domain> for the WebSocket backend.",
             "c_ws",
         ),

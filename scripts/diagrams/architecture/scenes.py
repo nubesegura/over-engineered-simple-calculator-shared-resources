@@ -310,7 +310,7 @@ node(
     "certificate-manager",
     "ws certificate",
     "ACM, regional",
-    "WsCertificate: regional ACM certificate for ws.<web domain>, DNS validated. Condition IsWsHostEnabled (true in dev, false in prod). "
+    "WssCertificate: regional ACM certificate for wss.<web domain>, DNS validated. Condition IsWsHostEnabled (true in dev, false in prod). "
     + CERTS,
     **DEV,
 )
