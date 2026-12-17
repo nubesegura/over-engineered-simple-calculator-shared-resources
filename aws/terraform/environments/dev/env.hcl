@@ -19,7 +19,7 @@ locals {
   alert_email = get_env("SUPPORT_EMAIL", try(local.local_secrets.SUPPORT_EMAIL, "alerts-dev@example.com"))
 
   # --- WebSocket host ---
-  # Certificate (certificates unit), SSM pointer and expiry alarms (api-hostname unit) for ws.<web_domain_name>. Explicit switch, not
+  # Certificate (certificates unit), SSM pointer and expiry alarms (api-hostname unit) for wss.<web_domain_name>. Explicit switch, not
   # derived from the environment name.
   ws_host_enabled = true
 

@@ -10,5 +10,5 @@ locals {
   name_mid = "${replace(data.aws_region.current.region, "-", "")}-${var.context}"
 
   api_domain_name = "api.${var.web_domain_name}"
-  ws_domain_name  = "ws.${var.web_domain_name}"
+  ws_domain_name  = "wss.${var.web_domain_name}"
 }

@@ -63,6 +63,19 @@ class PlanGuardTest(unittest.TestCase):
     def plan(self, *changes):
         return {"resource_changes": list(changes)}
 
+    def test_wss_move_allows_only_the_ws_certificate_replacement(self):
+        # Temporary exception of the ws -> wss host move (remove with the guard exception).
+        ok = other("aws_acm_certificate.ws[0]", "aws_acm_certificate", ["create", "delete"])
+        self.assertEqual(self.run_cmd("check", self.plan(ok))[0], 0)
+        for address, rtype, actions in (
+            ("aws_acm_certificate.ws[0]", "aws_acm_certificate", ["delete"]),
+            ("aws_acm_certificate.api", "aws_acm_certificate", ["create", "delete"]),
+            ("aws_ssm_parameter.ws_certificate_arn[0]", "aws_ssm_parameter", ["create", "delete"]),
+        ):
+            self.assertEqual(
+                self.run_cmd("check", self.plan(ok, other(address, rtype, actions)))[0], 1, address
+            )
+
     def test_first_deployment_with_only_creates_passes(self):
         code, out = self.run_cmd(
             "check",

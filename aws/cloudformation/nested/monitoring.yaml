@@ -24,9 +24,14 @@ Parameters:
     Description: Host label of the certificate (api, ws or ai)
     AllowedValues: [api, ws, ai]
 
+  DnsLabel:
+    Type: String
+    Description: DNS label of the monitored host (api, wss or ai); HostLabel keeps naming the alarms
+    AllowedValues: [api, wss, ai]
+
   WebDomainName:
     Type: String
-    Description: Public domain name of the web page; the monitored host is <HostLabel>.<WebDomainName>
+    Description: Public domain name of the web page; the monitored host is <DnsLabel>.<WebDomainName>
 
   CertificateArn:
     Type: String
@@ -62,7 +67,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub 'alrm-${StrippedRegion}-${Context}-${HostLabel}-cert-expiry-30d-${EnvironmentType}'
-      AlarmDescription: !Sub 'Certificate of ${HostLabel}.${WebDomainName} expires in 30 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
+      AlarmDescription: !Sub 'Certificate of ${DnsLabel}.${WebDomainName} expires in 30 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
       Namespace: AWS/CertificateManager
       MetricName: DaysToExpiry
       Dimensions:
@@ -94,7 +99,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: !Sub 'alrm-${StrippedRegion}-${Context}-${HostLabel}-cert-expiry-7d-${EnvironmentType}'
-      AlarmDescription: !Sub 'Certificate of ${HostLabel}.${WebDomainName} expires in 7 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
+      AlarmDescription: !Sub 'Certificate of ${DnsLabel}.${WebDomainName} expires in 7 days or less. DNS-validated certificates renew by themselves: check the validation CNAME if this does not clear.'
       Namespace: AWS/CertificateManager
       MetricName: DaysToExpiry
       Dimensions:

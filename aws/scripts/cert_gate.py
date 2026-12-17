@@ -184,7 +184,7 @@ def fetch_records(api: GateApi, arn: str, sleep: Callable[[float], None]) -> lis
 def _fallback_records(
     api: GateApi, args: argparse.Namespace, host: str, sleep: Callable[[float], None]
 ) -> list[Record]:
-    domain = f"{host}.{args.web_domain}"
+    domain = f"{edge_inputs.host_label(host)}.{args.web_domain}"
     name_tag = f"acm-{args.region.replace('-', '')}-{edge_inputs.CONTEXT}-{host}-{args.env}"
     candidates = api.find_certificate_arns(domain, name_tag)
     if not candidates:
@@ -207,7 +207,7 @@ def cmd_locate(args: argparse.Namespace, api: GateApi, sleep: Callable[[float], 
         raise GateError("locate needs --stack or --arn")
     entries: list[dict[str, str]] = []
     for host in args.hosts:
-        domain = f"{host}.{args.web_domain}"
+        domain = f"{edge_inputs.host_label(host)}.{args.web_domain}"
         arn = _located_arn(api, args, host)
         if arn is not None and _valid_arn(arn) is None:
             raise GateError(f"{domain}: the certificate identifier is not a certificate ARN")
@@ -232,7 +232,7 @@ def _pending_message(api: GateApi, args: argparse.Namespace) -> list[str]:
         arn = _valid_arn(api.stack_certificate_arn(args.stack, host))
         if arn is not None and api.certificate_status(arn) == "ISSUED":
             continue
-        domain = f"{host}.{args.web_domain}"
+        domain = f"{edge_inputs.host_label(host)}.{args.web_domain}"
         records = api.certificate_records(arn) if arn else []
         if not records:
             messages.append(f"{domain} is not validated and its record is not available yet")

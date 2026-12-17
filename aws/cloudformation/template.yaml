@@ -46,7 +46,7 @@ Parameters:
 
   WsHostEnabled:
     Type: String
-    Description: Monitor the ws.<web domain> certificate (true in dev, false in prod)
+    Description: Monitor the wss.<web domain> certificate (true in dev, false in prod)
     Default: 'false'
     AllowedValues: ['true', 'false']
 
@@ -134,6 +134,7 @@ Resources:
         AppName: !Ref AppName
         RepoName: !Ref RepoName
         HostLabel: api
+        DnsLabel: api
         WebDomainName: !Ref WebDomainName
         CertificateArn: !Ref ApiCertificateArn
         AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn
@@ -163,6 +164,7 @@ Resources:
         AppName: !Ref AppName
         RepoName: !Ref RepoName
         HostLabel: ws
+        DnsLabel: wss
         WebDomainName: !Ref WebDomainName
         CertificateArn: !Ref WsCertificateArn
         AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn
@@ -192,6 +194,7 @@ Resources:
         AppName: !Ref AppName
         RepoName: !Ref RepoName
         HostLabel: ai
+        DnsLabel: ai
         WebDomainName: !Ref WebDomainName
         CertificateArn: !Ref AiCertificateArn
         AlertsTopicArn: !GetAtt AlertsStack.Outputs.AlertsTopicArn

@@ -83,7 +83,7 @@ class AliasRecordsTest(unittest.TestCase):
 
     def test_simple_records_for_ws_and_ai_have_no_weight_and_no_ttl(self):
         records = by_id(dns_contract.build_alias_records(alias_inputs()))
-        for record_id, host in (("alias-ws", "ws"), ("alias-ai", "ai")):
+        for record_id, host in (("alias-ws", "wss"), ("alias-ai", "ai")):
             record = records[record_id]
             self.assertEqual(record["name"], f"{host}.example.test")
             self.assertEqual(record["routing"], "simple")
