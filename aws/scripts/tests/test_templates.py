@@ -123,6 +123,10 @@ class CommonRulesTest(unittest.TestCase):
                     self.assertEqual(values["EnvironmentType"], env)
 
 
+# The ws certificate has the logical id WssCertificate since the host move to wss.*.
+CERTIFICATE_IDS = {"ws": "WssCertificate"}
+
+
 class CertificatesTemplateTest(unittest.TestCase):
     def setUp(self):
         self.resources = resources_of(CERTIFICATES_TEMPLATE)
@@ -137,7 +141,7 @@ class CertificatesTemplateTest(unittest.TestCase):
 
     def test_three_certificates_and_three_pointers_only(self):
         self.assertEqual(
-            set(self.certificates), {"ApiCertificate", "WsCertificate", "AiCertificate"}
+            set(self.certificates), {"ApiCertificate", "WssCertificate", "AiCertificate"}
         )
         self.assertEqual(len(self.pointers), 3)
         self.assertEqual(len(self.resources), 6)
@@ -159,7 +163,7 @@ class CertificatesTemplateTest(unittest.TestCase):
     def test_every_pointer_refs_its_certificate(self):
         pairs = {
             "ApiCertificateArnParameter": "ApiCertificate",
-            "WsCertificateArnParameter": "WsCertificate",
+            "WsCertificateArnParameter": "WssCertificate",
             "AiCertificateArnParameter": "AiCertificate",
         }
         for pointer, certificate in pairs.items():
@@ -188,7 +192,9 @@ class CertificatesTemplateTest(unittest.TestCase):
             with self.subTest(resource=name):
                 self.assertTrue(tag_keys(tags) >= MANDATORY_TAGS)
         for host in ("api", "ws", "ai"):
-            tags = self.certificates[f"{host.capitalize()}Certificate"]["Properties"]["Tags"]
+            tags = self.certificates[CERTIFICATE_IDS.get(host, f"{host.capitalize()}Certificate")][
+                "Properties"
+            ]["Tags"]
             name_tag = next(t["Value"] for t in tags if t["Key"] == "Name")
             self.assertEqual(
                 name_tag,

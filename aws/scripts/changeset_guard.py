@@ -34,8 +34,9 @@ POINTER_TYPE = "AWS::SSM::Parameter"
 _SAFE = re.compile(r"[A-Za-z0-9:_.-]{1,255}")
 _REFUSED_REPLACEMENT = ("True", "Conditional")
 # Temporary exception (owner decision 2026-12-17, dev only, review and remove by 2027-01-31):
-# the host moves from ws.* to wss.*, so ACM must replace the ws certificate (DomainName cannot
-# change in place). Only this logical id, only a Modify with Replacement True, never a Remove.
+# the host moves from ws.* to wss.*. The new certificate has a new logical id (WssCertificate)
+# and the old one is removed once the new one is issued. Only the Remove of this logical id,
+# never a replacement.
 WSS_MOVE_CERTIFICATE = "WsCertificate"
 
 
@@ -65,8 +66,7 @@ class Change:
         return (
             self.resource_type == CERTIFICATE_TYPE
             and self.logical_id == WSS_MOVE_CERTIFICATE
-            and self.action == "Modify"
-            and self.replacement == "True"
+            and self.action == "Remove"
         )
 
     @property
