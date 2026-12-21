@@ -12,7 +12,7 @@ locals {
 
   # Naming convention: <acronym>-<region>-<context>[-<descriptor>]-<env-type>.
   # `context` is the same in every environment and in every version of the project
-  # (sls, ecs, eks, ec2), so it lives here and not in env.hcl.
+  # (sls, ecs, eks, instance), so it lives here and not in env.hcl.
   context     = "oecalc"
   region_code = replace(local.region, "-", "")
 

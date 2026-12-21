@@ -9,7 +9,8 @@ Subcommands (all values come from files, flags and the environment; AWS only thr
   diff     rebuild and compare with what is published (drift check).
 
 Exit code 0 on success, 1 on any error (nothing is written when the registry cannot be read),
-2 when `diff` finds a difference. Needs the weights API_WEIGHT_SLS|ECS|EKS|EC2 in the environment.
+2 when `diff` finds a difference. Needs the weights API_WEIGHT_SLS|ECS|EKS|INSTANCE in the
+environment.
 Runs on Python 3.12 or newer (CI uses 3.14).
 An empty registry fails the alias publish when aliases exist, unless ALLOW_EMPTY_ALIASES=true.
 """

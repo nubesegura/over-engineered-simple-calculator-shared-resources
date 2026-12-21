@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 CONTEXT = "oecalc"
-WEIGHTED_BACKENDS = ("ec2", "ecs", "eks", "sls")
+WEIGHTED_BACKENDS = ("ecs", "eks", "instance", "sls")
 SIMPLE_HOSTS = ("ai", "ws")
 NOT_PUBLISHED = "none"
 MAX_WEIGHT = 255

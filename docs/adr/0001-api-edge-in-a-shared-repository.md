@@ -6,7 +6,7 @@
 ## Context
 
 The API certificate, the weighted DNS records and the certificate expiry alarms were created by the web page
-repository. Changing which backend answers (`sls`, `ecs`, later `eks`, `ec2`) therefore required deploying the web page,
+repository. Changing which backend answers (`sls`, `ecs`, later `eks`, `instance`) therefore required deploying the web page,
 and a new backend had to be wired into a repository that is not its own. The backends and the web page all consume
 the same host name and certificate.
 

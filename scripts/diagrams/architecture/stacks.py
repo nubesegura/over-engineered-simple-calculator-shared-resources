@@ -73,10 +73,10 @@ OTHER: dict[str, dict[str, Any]] = {
         "y": 84,
         "icon": "generic-application-light",
         "title": "API backends",
-        "sub": "sls, ecs, eks, ec2",
+        "sub": "sls, ecs, eks, instance",
         "detail": "Backend repositories of api.<web domain>. They read the api certificate ARN and publish their target in the registry. No official icon: generic AWS application icon.",
         "pointers": ["api-certificate-arn"],
-        "registry": ["sls", "ecs", "eks", "ec2"],
+        "registry": ["sls", "ecs", "eks", "instance"],
     },
     "s_ws": {
         "y": 214,

@@ -4,9 +4,9 @@ locals {
   web_domain_name = "example.test"
   ws_host_enabled = true
   api_backends = {
-    sls = 100
-    ecs = 50
-    eks = 0
-    ec2 = 0
+    sls      = 100
+    ecs      = 50
+    eks      = 0
+    instance = 0
   }
 }

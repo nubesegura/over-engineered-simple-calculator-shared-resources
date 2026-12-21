@@ -33,7 +33,7 @@ jobs:
       API_WEIGHT_SLS: ${{ vars.API_WEIGHT_SLS }}
       API_WEIGHT_ECS: ${{ vars.API_WEIGHT_ECS }}
       API_WEIGHT_EKS: ${{ vars.API_WEIGHT_EKS }}
-      API_WEIGHT_EC2: ${{ vars.API_WEIGHT_EC2 }}
+      API_WEIGHT_INSTANCE: ${{ vars.API_WEIGHT_INSTANCE }}
       TG_NON_INTERACTIVE: "true"
       TF_CLI_ARGS_plan: "-no-color"
     steps:
