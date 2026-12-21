@@ -28,9 +28,9 @@ locals {
   # environment variables API_WEIGHT_<NAME>. Not read by the units: the deploy workflow turns them into
   # the DNS contract (an unset or non-numeric variable counts as 0).
   api_backends = {
-    sls = try(tonumber(get_env("API_WEIGHT_SLS", try(local.local_secrets.API_WEIGHT_SLS, "0"))), 0)
-    ecs = try(tonumber(get_env("API_WEIGHT_ECS", try(local.local_secrets.API_WEIGHT_ECS, "0"))), 0)
-    eks = try(tonumber(get_env("API_WEIGHT_EKS", try(local.local_secrets.API_WEIGHT_EKS, "0"))), 0)
-    ec2 = try(tonumber(get_env("API_WEIGHT_EC2", try(local.local_secrets.API_WEIGHT_EC2, "0"))), 0)
+    sls      = try(tonumber(get_env("API_WEIGHT_SLS", try(local.local_secrets.API_WEIGHT_SLS, "0"))), 0)
+    ecs      = try(tonumber(get_env("API_WEIGHT_ECS", try(local.local_secrets.API_WEIGHT_ECS, "0"))), 0)
+    eks      = try(tonumber(get_env("API_WEIGHT_EKS", try(local.local_secrets.API_WEIGHT_EKS, "0"))), 0)
+    instance = try(tonumber(get_env("API_WEIGHT_INSTANCE", try(local.local_secrets.API_WEIGHT_INSTANCE, "0"))), 0)
   }
 }

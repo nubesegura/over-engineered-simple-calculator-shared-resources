@@ -34,7 +34,7 @@ Names are identical in `dev` and `prod` except for the last segment and the doma
 | `aws_route53_record.validation` | name and value given by ACM (CNAME, TTL 300) | `allow_overwrite = true`; destroy only when no other certificate uses it |
 | `aws_acm_certificate_validation.api` | no AWS object | waits for issuance |
 | `aws_ssm_parameter.certificate_arn` | `/oecalc/<env>/api-certificate-arn` (String, Standard) | tag `Name = ssm-useast2-oecalc-api-certificate-arn-<env>` |
-| `aws_route53_record.api["<backend>"]` | `api.<web domain>`, type `A`, set identifier `<backend>` | one per backend among `sls`, `ecs`, `eks`, `ec2` that published its target; alias, target health evaluation off |
+| `aws_route53_record.api["<backend>"]` | `api.<web domain>`, type `A`, set identifier `<backend>` | one per backend among `sls`, `ecs`, `eks`, `instance` that published its target; alias, target health evaluation off |
 | `terraform_data.weights_guard` | no AWS object | precondition on the sum of weights |
 | `aws_sns_topic.alerts` | `sns-useast2-oecalc-api-alerts-<env>` | no customer key (an AWS managed key would block CloudWatch) |
 | `aws_sns_topic_policy.alerts` | same topic | statements `AllowCloudWatchAlarms` (source account condition) and `DenyInsecureTransport` |
@@ -153,7 +153,7 @@ Reader role for the DNS repository (baseline): `ssm:GetParameter`, `GetParameter
 
 1. Account foundation (deployment roles, state bucket, hosted zone), outside these repositories.
 2. This repository: certificate, SSM parameter and alarms (with no published backend there are no records).
-3. Backends (`sls`, `ecs`, later `eks`, `ec2`): read the certificate ARN, create their custom domain, publish their target.
+3. Backends (`sls`, `ecs`, later `eks`, `instance`): read the certificate ARN, create their custom domain, publish their target.
 4. This repository again (by hand or by a push): creates the weighted record of the new backend.
 5. Web page and Cognito (`over-engineered-simple-calculator-webpage`): uses the host name only.
 

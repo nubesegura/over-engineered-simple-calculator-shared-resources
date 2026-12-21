@@ -23,7 +23,7 @@ except ImportError:  # pragma: no cover
 
 REAL_DNS = "d-abc123.execute-api.us-east-2.amazonaws.com"
 REAL_ZONE = "ZOJJZC49E0EPZ"
-WEIGHT_KEYS = ("API_WEIGHT_SLS", "API_WEIGHT_ECS", "API_WEIGHT_EKS", "API_WEIGHT_EC2")
+WEIGHT_KEYS = ("API_WEIGHT_SLS", "API_WEIGHT_ECS", "API_WEIGHT_EKS", "API_WEIGHT_INSTANCE")
 
 
 @unittest.skipIf(cfn_local is None, "cfn_local.py is not present (git-ignored local helper)")
@@ -101,7 +101,7 @@ class CfnLocalTest(unittest.TestCase):
         self.assertEqual(values["API_WEIGHT_SLS"], "9")
         self.assertEqual(values["API_WEIGHT_ECS"], "7")
         self.assertEqual(values["API_WEIGHT_EKS"], "3")
-        self.assertEqual(values["API_WEIGHT_EC2"], "")
+        self.assertEqual(values["API_WEIGHT_INSTANCE"], "")
 
     def test_param_prints_the_value_or_fails_for_an_unknown_key(self):
         params = self.params_file()

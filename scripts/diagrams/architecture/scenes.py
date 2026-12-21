@@ -106,7 +106,7 @@ DEV = {"badge": "DEV", "bk": "info"}
 # =====================================================================================================
 begin("request")
 S_BR, S_REC, S_CON, S_CERT = OUT(300), DNS(640), X(640, 470), X(560, 250)
-BACK = {"sls": OTH(80), "ecs": OTH(200), "eks": OTH(320), "ec2": OTH(440)}
+BACK = {"sls": OTH(80), "ecs": OTH(200), "eks": OTH(320), "instance": OTH(440)}
 node(
     "q_browser",
     S_BR,
@@ -176,13 +176,13 @@ node(
     + GENERIC,
 )
 node(
-    "q_ec2",
-    BACK["ec2"],
+    "q_instance",
+    BACK["instance"],
     "compute",
     "generic-application-light",
-    "ec2 backend",
+    "instance backend",
     "same contract, later",
-    "EC2 version, planned in the README. It gets a record only once it publishes its target under /oecalc/<env>/api-backends/ec2/."
+    "Instance version, planned in the README. It gets a record only once it publishes its target under /oecalc/<env>/api-backends/instance/."
     + GENERIC,
 )
 edge("q_br_rec", "q_browser", "q_rec", "call", "DNS", fromSide="b", toSide="l", labelAt=0.75)
@@ -242,7 +242,7 @@ scene(
         step(
             "Route 53 answers by weight",
             "Each record has a weight from 0 to 255 (API_WEIGHT_<NAME>), so the answers split in that ratio. Weight 0 gets no traffic; a backend that never published its target has no record at all.",
-            flow=[["q_rec_sls", "q_rec_ecs", "q_rec_eks", "q_rec_ec2"]],
+            flow=[["q_rec_sls", "q_rec_ecs", "q_rec_eks", "q_rec_instance"]],
         ),
         step(
             "No health check on purpose",
@@ -531,7 +531,7 @@ TITLES = {
 BACKS = {
     "api": (
         "API backends",
-        "sls, ecs, eks, ec2",
+        "sls, ecs, eks, instance",
         "generic-application-light",
         "Backend repositories of api.<web domain>. Each reads the api pointer at its own deploy and attaches the certificate to its custom domain."
         + GENERIC,
@@ -726,7 +726,7 @@ node(
     "compute",
     "generic-application-light",
     "API backends",
-    "sls, ecs, eks, ec2",
+    "sls, ecs, eks, instance",
     "Each writes /oecalc/<env>/api-backends/<name>/dns-name and hosted-zone-id when it deploys its custom domain or load balancer."
     + GENERIC,
 )
@@ -807,7 +807,7 @@ scene(
         ),
         step(
             "Weights come from GitHub",
-            "API_WEIGHT_SLS, _ECS, _EKS, _EC2 of the GitHub environment, 0 to 255, unset = 0. If every published backend has weight 0 the run stops.",
+            "API_WEIGHT_SLS, _ECS, _EKS, _INSTANCE of the GitHub environment, 0 to 255, unset = 0. If every published backend has weight 0 the run stops.",
             pulse=["g_gh"],
         ),
         step(
@@ -1162,7 +1162,7 @@ scene(
     [
         step(
             "The owner sets a weight",
-            "A weight is a GitHub environment variable, not a file: API_WEIGHT_SLS, _ECS, _EKS or _EC2, from 0 to 255. Then Deploy DEV (or PROD) is run by hand.",
+            "A weight is a GitHub environment variable, not a file: API_WEIGHT_SLS, _ECS, _EKS or _INSTANCE, from 0 to 255. Then Deploy DEV (or PROD) is run by hand.",
             flow=["w_own_gh"],
         ),
         step(

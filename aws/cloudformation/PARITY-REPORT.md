@@ -24,8 +24,8 @@ The template creates the same resources, with the same names, SSM contracts and 
 | `certificate_expiry_alert_days` | `CertificateExpiryAlertDays` (`30,7`) | parameters file |
 | `zone_id` (ROUTE53_ZONE_ID) | `ZoneId` (`AWS::Route53::HostedZone::Id`) | deploy time only |
 | `alert_email` (SUPPORT_EMAIL) | `AlertEmail` (NoEcho) | deploy time only |
-| `backends` (API_WEIGHT_<NAME>) | `SlsWeight`, `EcsWeight`, `EksWeight`, `Ec2Weight` | deploy time only |
-| `data.aws_ssm_parameters_by_path.backends` | `<Name>DnsName`, `<Name>HostedZoneId` (sls, ecs, eks, ec2, ws) | resolved from SSM by the deploy script |
+| `backends` (API_WEIGHT_<NAME>) | `SlsWeight`, `EcsWeight`, `EksWeight`, `InstanceWeight` | deploy time only |
+| `data.aws_ssm_parameters_by_path.backends` | `<Name>DnsName`, `<Name>HostedZoneId` (sls, ecs, eks, instance, ws) | resolved from SSM by the deploy script |
 | provider `default_tags` (5 mandatory tags) | stack tags (`--tags`) | deploy script |
 
 ## 3. Resource map
@@ -41,7 +41,7 @@ The template creates the same resources, with the same names, SSM contracts and 
 | `aws_sns_topic_subscription.alerts_email` | `AlertsEmailSubscription` | `AWS::SNS::Subscription` | protocol email |
 | `aws_cloudwatch_metric_alarm.certificate_expiry["30"/"7"]` | `ApiCertExpiry{30,7}dAlarm` | `AWS::CloudWatch::Alarm` | `Fn::ForEach`; `alrm-useast2-oecalc-api-cert-expiry-<N>d-<env>`; ACM-03 (30 and 7 days, `LessThanOrEqualToThreshold`, Minimum, period 86400, one period, `notBreaching`); same in both tools |
 | `terraform_data.weights_guard` | `Rules.WeightsGuard` | - | Also enforced by the deploy script before any AWS call |
-| `aws_route53_record.api["sls"/"ecs"/"eks"/"ec2"]` | `ApiRecordSls`, `ApiRecordEcs`, `ApiRecordEks`, `ApiRecordEc2` | `AWS::Route53::RecordSet` | Weighted A alias, `SetIdentifier` = backend name, `EvaluateTargetHealth: false`; Condition: both registry values non-empty |
+| `aws_route53_record.api["sls"/"ecs"/"eks"/"instance"]` | `ApiRecordSls`, `ApiRecordEcs`, `ApiRecordEks`, `ApiRecordInstance` | `AWS::Route53::RecordSet` | Weighted A alias, `SetIdentifier` = backend name, `EvaluateTargetHealth: false`; Condition: both registry values non-empty |
 | `aws_acm_certificate.ws[0]` | `WssCertificate` | `AWS::CertificateManager::Certificate` | Condition `IsWsHostEnabled`; tag `Name=acm-useast2-oecalc-ws-<env>` |
 | `aws_route53_record.ws_validation[...]`, `aws_acm_certificate_validation.ws[0]` | (owned by `WssCertificate`) | - | As for the api certificate |
 | `aws_ssm_parameter.ws_certificate_arn[0]` | `WsCertificateArnParameter` | `AWS::SSM::Parameter` | `/oecalc/<env>/ws-certificate-arn`, Condition `IsWsHostEnabled` |
@@ -85,7 +85,7 @@ Prod (`WsHostEnabled=false`, `AiHostEnabled=false`): the ws and ai certificates,
 3. **Backend registry.** Terraform reads `/oecalc/<env>/api-backends` recursively and skips missing values.
    CloudFormation cannot list by path nor skip a missing parameter, so the script resolves the values and passes
    them as parameters (empty = no record). A registry change is picked up only on the next deploy (same as the
-   Terraform plan). The backend list (sls, ecs, eks, ec2) is fixed in the template: adding a backend means three
+   Terraform plan). The backend list (sls, ecs, eks, instance) is fixed in the template: adding a backend means three
    parameters, one Condition and one record (Terraform: one `env.hcl` entry).
 4. **Weights guard.** `Rules.WeightsGuard` compares strings: weights are `String` parameters restricted to the
    canonical integers 0-255 (`AllowedPattern`), so `"0"` is the only zero. The script normalizes the input

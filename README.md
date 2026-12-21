@@ -1,6 +1,6 @@
 # Over-engineered simple calculator - shared resources
 
-Infrastructure shared by every backend of the calculator (`sls`, `ecs`, later `eks` and `ec2`) and owned by
+Infrastructure shared by every backend of the calculator (`sls`, `ecs`, later `eks` and `instance`) and owned by
 none of them: the **API edge**. It lives here so that changing which backend answers never rebuilds or
 redeploys the web page, and a new backend is added in one place.
 
@@ -24,7 +24,7 @@ Weights are GitHub environment variables, one per backend, 0 to 255 (unset count
 | `API_WEIGHT_SLS` | serverless version |
 | `API_WEIGHT_ECS` | ECS Fargate version |
 | `API_WEIGHT_EKS` | EKS version (later) |
-| `API_WEIGHT_EC2` | EC2 version (later) |
+| `API_WEIGHT_INSTANCE` | Instance version (later) |
 
 Change the variable(s) of the environment, then run the workflow **Deploy DEV** (or **Deploy PROD**) by hand:
 only this repository deploys. A backend that has not published its target gets no record, and the module

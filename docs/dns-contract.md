@@ -14,7 +14,7 @@ All parameters are `String`, `Standard` tier, compact JSON under 4 KB, in the wo
 | `/oecalc/<env>/dns-contract/manifests/<kind>` | manifest of one record kind (`validation` or `alias`) |
 
 - `<env>` matches `[a-z][a-z0-9]{1,15}`.
-- Record ids use the host label: `validation-api`, `validation-ws`, `validation-ai`, `alias-api-<backend>` (`sls`, `ecs`, `eks`, `ec2`), `alias-ws`, `alias-ai`.
+- Record ids use the host label: `validation-api`, `validation-ws`, `validation-ai`, `alias-api-<backend>` (`sls`, `ecs`, `eks`, `instance`), `alias-ws`, `alias-ai`.
 - Tags: `Name = ssmp-useast2-oecalc-dns-contract-<id>-<env>` (manifests use the id `manifest-<kind>`) plus the five mandatory tags. Tags are set only when a parameter is created: `put-parameter` rejects `--tags` together with `--overwrite`, so later updates change the value only.
 - Pointers `/oecalc/<env>/{api,ws,ai}-certificate-arn` are not part of the contract and are never written by the publisher.
 

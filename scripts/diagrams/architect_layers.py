@@ -84,7 +84,7 @@ node(
     "api-backends/&lt;name&gt;/*, written by backends",
     other=True,
 )
-node("backends", 3, "A", "Backends", "sls, ecs, eks, ec2, WebSocket, AI", other=True)
+node("backends", 3, "A", "Backends", "sls, ecs, eks, instance, WebSocket, AI", other=True)
 node("alarms", 4, "C", "Expiry alarms", "30 and 7 days per certificate")
 node("topic", 4, "D", "Alerts topic", "SNS, CloudWatch only, TLS only; email")
 node("local", 5, "A", "Local CloudFormation deploy", "dev today: change set, guard, typed yes")

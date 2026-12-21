@@ -126,7 +126,7 @@ d.box(
     830,
     600,
     100,
-    "sls, ecs, eks, ec2, WebSocket, AI<br>custom domains (API Gateway or ALB)",
+    "sls, ecs, eks, instance, WebSocket, AI<br>custom domains (API Gateway or ALB)",
     fill="#fafafa",
     stroke=GREY,
     dashed=True,
@@ -300,7 +300,7 @@ node("ptrs", 2, "B", "Certificate pointers", "in the certificates stack")
 node("registry", 2, "D", "Backend registry", "api-backends/&lt;name&gt;/*", other=True)
 node("certs", 3, "B", "Certificates stack", "ACM certificates, deleted with it")
 node("alarms", 3, "C", "Main root stack (nested)", "alerts topic; alarms 30 and 7 days")
-node("backends", 4, "A", "Backends", "sls, ecs, eks, ec2, WebSocket, AI", other=True)
+node("backends", 4, "A", "Backends", "sls, ecs, eks, instance, WebSocket, AI", other=True)
 node("deploy", 5, "B", "Certificates workflow", "validation records, waits up to 45 min")
 node("bucket", 5, "A", "Packaging bucket", "baseline repository", other=True)
 node("deployw", 5, "D", "Deploy workflow", "fail fast, package, nested change set")

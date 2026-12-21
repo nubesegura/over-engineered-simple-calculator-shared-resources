@@ -42,7 +42,7 @@ GitHub environment `dev` or `prod`:
 | Secret | `SUPPORT_EMAIL` | Recipient of the expiry alerts |
 | Variable | `AWS_REGION` | Must equal `aws_region` in `env.hcl` |
 | Variable | `ROUTE53_ZONE_ID` | Hosted zone of the web domain, in the environment's account |
-| Variable | `API_WEIGHT_SLS`, `API_WEIGHT_ECS`, `API_WEIGHT_EKS`, `API_WEIGHT_EC2` | Weights 0-255; unset or non-numeric counts as 0; at least one must be set |
+| Variable | `API_WEIGHT_SLS`, `API_WEIGHT_ECS`, `API_WEIGHT_EKS`, `API_WEIGHT_INSTANCE` | Weights 0-255; unset or non-numeric counts as 0; at least one must be set |
 | Variable | `ALLOW_EMPTY_ALIASES` | Optional; the exact value `true` lets the alias publish remove all alias records when the backend registry is empty. Unset (default) makes that publish fail |
 
 For local runs, an untracked `secrets.yml` next to `env.hcl` can provide the same names.
@@ -112,7 +112,7 @@ DNS caches converge within the target TTL. The module fails the plan if all publ
 
 ## `ai` host (AI backend)
 
-The AI backend (`over-engineered-simple-calculator-ai-version`) exposes a REST API via custom domain `ai.<web domain>` in `dev` (CloudFormation stack `oecalc-shared-api-hostname-dev`, parameter `AiHostEnabled=true`). The resources are managed independently from the weighted API backends (`sls`, `ecs`, `eks`, `ec2`).
+The AI backend (`over-engineered-simple-calculator-ai-version`) exposes a REST API via custom domain `ai.<web domain>` in `dev` (CloudFormation stack `oecalc-shared-api-hostname-dev`, parameter `AiHostEnabled=true`). The resources are managed independently from the weighted API backends (`sls`, `ecs`, `eks`, `instance`).
 
 ### SSM contracts
 

@@ -9,6 +9,6 @@
   "/oecalc/dev/api-backends/ai/hosted-zone-id": "ZAIZONE1234",
   "/oecalc/dev/api-backends/eks/dns-name": "none",
   "/oecalc/dev/api-backends/eks/hosted-zone-id": "none",
-  "/oecalc/dev/api-backends/ec2/dns-name": "",
-  "/oecalc/dev/api-backends/ec2/hosted-zone-id": "ZEC2ZONE1234"
+  "/oecalc/dev/api-backends/instance/dns-name": "",
+  "/oecalc/dev/api-backends/instance/hosted-zone-id": "ZINSTANCEZONE1234"
 }
