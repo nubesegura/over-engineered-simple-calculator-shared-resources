@@ -1,9 +1,8 @@
 name: Drift check DEV
 
-# Daily read-only check, never applies. IAC_TOOL=cloudformation: stack drift detection, DNS contract diff
-# and alarm dimension check. Terraform: `terragrunt plan -detailed-exitcode` of the certificates unit and of
-# the main unit, plus the same contract comparison. The job fails (GitHub emails the owner) when a plan
-# is not empty or cannot be computed, or when the published contract differs from the current inputs.
+# Daily read-only check, never applies: stack drift detection, DNS contract diff and alarm dimension check
+# (CloudFormation only; the front checks refuse any other IAC_TOOL). The job fails (GitHub emails the owner)
+# on drift, on an error or when the published contract differs from the current inputs.
 # Dev only: prod is not deployed from this repository yet. Scheduled runs use the default branch's copy
 # of this file, but the code that is planned is always `develop`, like Deploy DEV.
 on:
@@ -14,10 +13,6 @@ on:
 permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
   contents: read # Required for actions/checkout
-
-env:
-  TERRAFORM_VERSION: "1.16.2"
-  TERRAGRUNT_VERSION: "1.1.5"
 
 jobs:
   drift:
@@ -34,8 +29,6 @@ jobs:
       API_WEIGHT_ECS: ${{ vars.API_WEIGHT_ECS }}
       API_WEIGHT_EKS: ${{ vars.API_WEIGHT_EKS }}
       API_WEIGHT_INSTANCE: ${{ vars.API_WEIGHT_INSTANCE }}
-      TG_NON_INTERACTIVE: "true"
-      TF_CLI_ARGS_plan: "-no-color"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -166,137 +159,5 @@ jobs:
                 bad=1
               fi
             done
-          done
-          exit "$bad"
-
-      # ---- Terraform job (IAC_TOOL terraform or unset): read-only, nothing is written to AWS ----
-      - name: Read the Terraform configuration
-        id: tfconf
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/dev
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-        run: |
-          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" env.hcl; then
-            echo "::error file=aws/terraform/environments/dev/env.hcl::AWS_REGION ($AWS_REGION) does not match aws_region in env.hcl"
-            exit 1
-          fi
-          web_domain=$(sed -nE 's/^\s*web_domain_name\s*=\s*"([^"]+)".*/\1/p' env.hcl)
-          if [ -z "$web_domain" ]; then
-            echo "::error file=aws/terraform/environments/dev/env.hcl::web_domain_name was not found"
-            exit 1
-          fi
-          hosts=api
-          flags=
-          if grep -qE '^\s*ws_host_enabled\s*=\s*true' env.hcl; then hosts="$hosts,ws"; flags="--ws"; fi
-          {
-            echo "web-domain=$web_domain"
-            echo "hosts=$hosts"
-            echo "flags=$flags"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Setup IaC Tooling
-        if: steps.front.outputs.iac-tool == 'terraform'
-        uses: ./.github/actions/setup-iac
-        with:
-          terraform-version: ${{ env.TERRAFORM_VERSION }}
-          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
-
-      # Plan only, both units (certificates first: the main unit reads its outputs). Exit code 0 = no
-      # changes, 2 = changes, anything else = error. A certificates unit still waiting for the DNS
-      # repository shows its pointers as changes: that is drift until Certificates DEV has finished.
-      - name: Terragrunt plans (detailed exit code)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        id: plan
-        working-directory: aws/terraform/environments/dev/us-east-2/edge
-        run: |
-          set +e
-          # A failed plan does not stop the loop: one run shows the state of both units.
-          for unit in certificates api-hostname; do
-            (cd "$unit" && terragrunt plan -detailed-exitcode -lock=false -out=tfplan 2>&1 | tee "$RUNNER_TEMP/plan-$unit.txt"; exit "${PIPESTATUS[0]}")
-            code=$?
-            echo "exitcode-$unit=$code" >> "$GITHUB_OUTPUT"
-          done
-          exit 0
-
-      - name: Summary of the drift
-        if: ${{ !cancelled() && steps.front.outputs.iac-tool == 'terraform' }}
-        working-directory: aws/terraform/environments/dev/us-east-2/edge
-        env:
-          EXIT_CERTIFICATES: ${{ steps.plan.outputs.exitcode-certificates }}
-          EXIT_MAIN: ${{ steps.plan.outputs.exitcode-api-hostname }}
-        run: |
-          {
-            echo "### Drift check (dev)"
-            for unit in certificates api-hostname; do
-              if [ "$unit" = certificates ]; then code=$EXIT_CERTIFICATES; else code=$EXIT_MAIN; fi
-              case "$code" in
-                0) echo "- **$unit:** no drift, the plan is empty." ;;
-                2)
-                  echo "- **$unit:** the plan is not empty. Run **$([ "$unit" = certificates ] && echo 'Certificates DEV' || echo 'Deploy DEV')** after reviewing it."
-                  if (cd "$unit" && terragrunt show -json tfplan > "$RUNNER_TEMP/plan-$unit.json"); then
-                    jq -r '.resource_changes[]? | select(.change.actions != ["no-op"] and .change.actions != ["read"]) | "  - \(.address) (\(.change.actions | join("+")))"' "$RUNNER_TEMP/plan-$unit.json"
-                  else
-                    echo "  - the plan could not be listed; read the job log."
-                  fi
-                  ;;
-                *)
-                  echo "- **$unit:** the plan failed (exit code $code). Last lines of the error:"
-                  echo '```'
-                  grep -iE "error|precondition" "$RUNNER_TEMP/plan-$unit.txt" | head -20
-                  echo '```'
-                  ;;
-              esac
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # The contract parameters must equal what the current inputs would publish (exit code 2 = difference).
-      # The ARNs come from the outputs of the certificates unit; the validation records are fetched from ACM.
-      - name: Compare the DNS contract (Terraform)
-        if: ${{ !cancelled() && steps.front.outputs.iac-tool == 'terraform' }}
-        working-directory: aws/terraform/environments/dev/us-east-2/edge/certificates
-        env:
-          HOSTS: ${{ steps.tfconf.outputs.hosts }}
-          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
-          FLAGS: ${{ steps.tfconf.outputs.flags }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-        run: |
-          set -euo pipefail
-          arns=()
-          for host in ${HOSTS//,/ }; do
-            arn=$(terragrunt output -raw "${host}_certificate_arn")
-            echo "::add-mask::$arn"
-            arns+=(--arn "$host=$arn")
-          done
-          python3 "$GITHUB_WORKSPACE/aws/scripts/cert_gate.py" locate --env dev --hosts "$HOSTS" --web-domain "$WEB_DOMAIN" \
-            "${arns[@]}" --region "$AWS_REGION" --records-out "$RUNNER_TEMP/validations.json"
-          flags=()
-          [ -n "$FLAGS" ] && flags+=(--ws)
-          rc=0
-          python3 "$GITHUB_WORKSPACE/aws/scripts/contract_publisher.py" diff --env dev --web-domain "$WEB_DOMAIN" "${flags[@]}" \
-            --validations "$RUNNER_TEMP/validations.json" --region "$AWS_REGION" > "$RUNNER_TEMP/contract-diff.txt" || rc=$?
-          {
-            echo "### DNS contract (dev)"
-            if [ "$rc" -eq 0 ]; then echo "The published contract matches the current inputs."
-            elif [ "$rc" -eq 2 ]; then
-              echo "The published contract differs (run Certificates DEV or Deploy DEV):"
-              sed 's/^/- /' "$RUNNER_TEMP/contract-diff.txt"
-            else echo "The comparison failed (exit code $rc); read the job log."; fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit "$rc"
-
-      - name: Fail when there is drift or an error
-        if: ${{ !cancelled() && steps.front.outputs.iac-tool == 'terraform' }}
-        env:
-          EXIT_CERTIFICATES: ${{ steps.plan.outputs.exitcode-certificates }}
-          EXIT_MAIN: ${{ steps.plan.outputs.exitcode-api-hostname }}
-        run: |
-          bad=0
-          for pair in "certificates:$EXIT_CERTIFICATES" "api-hostname:$EXIT_MAIN"; do
-            case "${pair#*:}" in
-              0) echo "No drift in ${pair%%:*}" ;;
-              2) echo "::error::Drift detected in dev (${pair%%:*}): see the job summary"; bad=1 ;;
-              *) echo "::error::The plan of ${pair%%:*} failed (exit code ${pair#*:}): see the job log"; bad=1 ;;
-            esac
           done
           exit "$bad"

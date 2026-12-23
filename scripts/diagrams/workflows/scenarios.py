@@ -334,27 +334,24 @@ rs(
 
 
 # ------------------------------------------------------------------------------------------------ Deploy
-LOCKCF = "IAC_TOOL = cloudformation"
-LOCKTF = "IAC_TOOL = terraform (or unset)"
+LOCKCF = "IAC_TOOL = cloudformation (or unset)"
 DOP_OFF = "DEPLOY_ON_PUSH = false (repository variable, today)"
 DOP_ON = "DEPLOY_ON_PUSH = true"
 CFN_PARTS = [("dg", "d_guard"), ("dcc", "d_cfn_chk"), ("dcr", "d_cfn_run")]
-TF_PARTS = [("dg", "d_guard"), ("dtc", "d_tf_chk"), ("dtr", "d_tf_run")]
 GUARD_OK = "Branch, tool, configuration, hosts and account checks pass."
 CFN_OK_SKIP = {"dcc": [5], "dcr": [2]}
 
 
 def dep(
     via: str,
-    tool: str = "cfn",
     fail: tuple[str, int, str] | None = None,
     notes: dict[str, str] | None = None,
     skips: dict[str, list[int]] | None = None,
     approval: str | None = None,
     gate: str | None = None,
 ) -> list[dict[str, Any]]:
-    """The parts of the deploy job of deploy.yml for one tool, after the six CI jobs."""
-    parts = CFN_PARTS if tool == "cfn" else TF_PARTS
+    """The parts of the deploy job of deploy.yml, after the six CI jobs."""
+    parts = CFN_PARTS
     if gate:
         first = {
             "push": (
@@ -383,7 +380,7 @@ def dep(
             out[0]["approval"] = approval
         return out
     n = {"dg": GUARD_OK, **(notes or {})}
-    s = dict(CFN_OK_SKIP) if tool == "cfn" else {}
+    s = dict(CFN_OK_SKIP)
     s.update(skips or {})
     return chain(parts, via, CI_IDS, fail, n, s, approval)
 
@@ -539,33 +536,12 @@ dv(
     ),
 )
 dv(
-    "dev-tf",
-    "Manual run, Terraform",
-    "Run workflow of Deploy DEV while IAC_TOOL is terraform or unset (not the case for dev today). The certificates unit was applied earlier by Certificates DEV.",
-    "The main unit is planned, guarded and applied; the alias records are published.",
-    ci(V)
-    + dep(
-        V,
-        "tf",
-        notes={"dtr": "The plan has no delete or replacement; the same saved plan is applied."},
-    ),
-    inputs=[LOCKTF],
-)
-dv(
-    "dev-tf-guard",
-    "Plan guard refuses (Terraform)",
-    "The plan of the main unit deletes or replaces something, for example a new SUPPORT_EMAIL replaces the subscription.",
-    "Red; nothing applied. The change needs a reviewed manual run outside the workflow.",
-    ci(V) + dep(V, "tf", fail=("dtr", 1, "plan_guard.py check refuses the plan.")),
-    inputs=[LOCKTF],
-)
-dv(
     "dev-tool",
     "IAC_TOOL has another value",
-    "IAC_TOOL of the dev environment is neither cloudformation, terraform nor empty (a typo).",
+    "IAC_TOOL of the dev environment is neither cloudformation nor empty (a typo, or terraform, which is refused).",
     "Red before AWS; the role is never assumed.",
     ci(V) + dep(V, fail=("dg", 2, "The tool check stops the job.")),
-    inputs=["IAC_TOOL = anything else"],
+    inputs=["IAC_TOOL = terraform or anything else"],
 )
 dv(
     "dev-conf",
@@ -601,7 +577,6 @@ dv(
 
 # ------------------------------------------------------------------------------------------------ Deploy PROD
 APPROVAL = "Required reviewers of the prod environment, if they are configured (the comment of deploy-prod.yml says it should have them)"
-PROD_TOOL = "IAC_TOOL of prod: not in the repository"
 
 
 def pv(
@@ -623,7 +598,7 @@ def pv(
         "manual" if manual else "push",
         "Run workflow" if manual else "Push to main",
         ref,
-        inputs or [LOCKTF],
+        inputs or [LOCKCF],
         "deploy-prod.yml",
         st,
     )
@@ -635,28 +610,16 @@ pv(
     "Push to main: CI only (today)",
     "A merge to main that matches the paths filter. DEPLOY_ON_PUSH is false, so the deploy job is skipped.",
     "Green after CI; prod is not touched. Run Deploy PROD by hand from main to deploy.",
-    ci(P) + dep(P, "tf", gate="push"),
+    ci(P) + dep(P, gate="push"),
     manual=False,
     inputs=[DOP_OFF],
 )
 pv(
-    "prod-tf",
-    "Manual run from main, Terraform",
-    "Run workflow of Deploy PROD from main with IAC_TOOL unset or terraform. Which tool prod will use is not written in the repository; unset means terraform.",
-    "The main unit of prod is planned, guarded and applied; the alias records are published.",
-    ci(P)
-    + dep(
-        P, "tf", approval=APPROVAL, notes={"dtr": "The same saved plan is applied after the guard."}
-    ),
-    inputs=[LOCKTF, PROD_TOOL],
-)
-pv(
     "prod-cfn",
-    "Manual run from main, CloudFormation",
-    "Run workflow of Deploy PROD from main with IAC_TOOL cloudformation. prod has no ws and no ai host, so only the api monitoring child stack exists.",
+    "Manual run from main",
+    "Run workflow of Deploy PROD from main. prod has no ws and no ai host, so only the api monitoring child stack exists.",
     "The root stack of prod is created or updated and the alias records are published.",
     ci(P) + dep(P, approval=APPROVAL),
-    inputs=[LOCKCF, PROD_TOOL],
 )
 pv(
     "prod-rollback",
@@ -664,35 +627,38 @@ pv(
     "The first creation of the prod root stack was rolled back (ROLLBACK_COMPLETE).",
     "Red: prod never deletes a stack by itself. Owner action: check it holds no resources, delete it, run again.",
     ci(P) + dep(P, approval=APPROVAL, fail=("dcc", 4, "ROLLBACK_COMPLETE stops prod.")),
-    inputs=[LOCKCF, PROD_TOOL],
 )
 pv(
     "prod-reject",
     "Approval rejected",
     "A reviewer of the prod environment rejects the deployment.",
     "Nothing runs in AWS; the run ends as rejected.",
-    ci(P) + dep(P, "tf", approval=APPROVAL, gate="rejected"),
+    ci(P) + dep(P, approval=APPROVAL, gate="rejected"),
 )
 pv(
     "prod-guard",
-    "prod plan refused by the guard",
-    "The prod plan of the main unit deletes or replaces a resource.",
-    "Red; nothing applied in prod.",
+    "prod change set refused by the guard",
+    "The change set of the prod root stack removes or replaces a resource.",
+    "Red; nothing executed in prod and the change set is deleted.",
     ci(P)
-    + dep(P, "tf", approval=APPROVAL, fail=("dtr", 1, "plan_guard.py check refuses the plan.")),
+    + dep(
+        P,
+        approval=APPROVAL,
+        fail=("dcr", 1, "changeset_guard.py refuses; the change set is deleted."),
+        skips={"dcr": []},
+    ),
 )
 pv(
     "prod-branch",
     "Manual run not from main",
     "Run workflow of Deploy PROD from develop or a feature branch.",
     "Red at the branch check; the prod role is never assumed.",
-    ci(P) + dep(P, "tf", approval=APPROVAL, fail=("dg", 1, "Only main may deploy prod.")),
+    ci(P) + dep(P, approval=APPROVAL, fail=("dg", 1, "Only main may deploy prod.")),
     ref="develop",
 )
 
 # ------------------------------------------------------------------------------------------------ Certificates
 CERT_CFN = [("cg", "c_guard"), ("cc1", "c_cfn1"), ("cc2", "c_cfn2")]
-CERT_TF = [("cg", "c_guard"), ("ct1", "c_tf1"), ("ct2", "c_tf2")]
 CERT_OK = "Branch, tool, configuration, hosts and account checks pass."
 
 
@@ -701,7 +667,6 @@ def ce(
     title: str,
     desc: str,
     res: str,
-    tool: str = "cfn",
     env: str = "dev",
     fail: tuple[str, int, str] | None = None,
     notes: dict[str, str] | None = None,
@@ -710,10 +675,10 @@ def ce(
     ref: str | None = None,
 ) -> None:
     entry = f"certificates-{env}.yml"
-    s = {"cc1": [2, 5]} if tool == "cfn" else {}
+    s = {"cc1": [2, 5]}
     s.update(skips or {})
     st = chain(
-        CERT_CFN if tool == "cfn" else CERT_TF,
+        CERT_CFN,
         entry,
         None,
         fail,
@@ -730,7 +695,7 @@ def ce(
         "manual",
         "Run workflow",
         ref or ("develop" if env == "dev" else "main"),
-        inputs or [LOCKCF if tool == "cfn" else LOCKTF],
+        inputs or [LOCKCF],
         entry,
         st,
     )
@@ -738,7 +703,7 @@ def ce(
 
 ce(
     "cert-cfn",
-    "Certificates issued (CloudFormation)",
+    "Certificates issued",
     "Run Certificates DEV by hand. The change set creates the certificates; the validation records are published; the owner applies the DNS repository while the job waits.",
     "Green: certificates ISSUED, the stack complete, the pointers /oecalc/dev/{api,ws,ai}-certificate-arn exist. The summary says 'run Deploy DEV now'.",
     notes={"cc2": "The DNS repository applied the validation records in time; the pointers exist."},
@@ -772,7 +737,6 @@ ce(
     "Run Certificates PROD from main. prod has only the api certificate (ws and ai switched off).",
     "Green once the DNS repository has applied the validation record of api.",
     env="prod",
-    inputs=[LOCKCF, PROD_TOOL],
 )
 ce(
     "cert-prod-rollback",
@@ -781,22 +745,6 @@ ce(
     "Red; owner action: check the stack holds nothing, delete it, run again.",
     env="prod",
     fail=("cc1", 1, "ROLLBACK_COMPLETE stops prod."),
-    inputs=[LOCKCF, PROD_TOOL],
-)
-ce(
-    "cert-tf",
-    "Certificates issued (Terraform)",
-    "Run Certificates DEV while IAC_TOOL is terraform or unset (not the case for dev today). Two applies in one job: the certificates first, then the full unit.",
-    "Green: api and ws certificates ISSUED and their pointers created. Terraform has no ai host (deviation D1).",
-    tool="tf",
-)
-ce(
-    "cert-tf-timeout",
-    "Terraform apply waits too long",
-    "The validation records are not applied by the DNS repository before CERT_WAIT_MINUTES (at most 40 minutes in this step).",
-    "Red with the same advice: apply the DNS repository, then run again.",
-    tool="tf",
-    fail=("ct2", 2, "The apply is interrupted after CERT_WAIT_MINUTES."),
 )
 ce(
     "cert-branch",
@@ -817,16 +765,11 @@ def ds(
     res: str,
     mode: str,
     confirm: str,
-    tool: str = "cfn",
     fail: tuple[str, int, str] | None = None,
     note: str | None = None,
 ) -> None:
-    run = ("xc", "x_cfn") if tool == "cfn" else ("xt", "x_tf")
-    skip = (
-        {run[0]: list(range(2, 8)) if tool == "cfn" else list(range(4, 9))}
-        if mode == "plan"
-        else {}
-    )
+    run = ("xc", "x_cfn")
+    skip = {run[0]: list(range(2, 8))} if mode == "plan" else {}
     notes = {"xg": "Request, branch, tool, configuration and account checks pass."}
     if note:
         notes[run[0]] = note
@@ -840,7 +783,7 @@ def ds(
         "manual",
         "Run workflow",
         "develop",
-        [f"mode = {mode}", f"confirm = {confirm}", LOCKCF if tool == "cfn" else LOCKTF],
+        [f"mode = {mode}", f"confirm = {confirm}", LOCKCF],
         "destroy-dev.yml",
         st,
     )
@@ -848,7 +791,7 @@ def ds(
 
 ds(
     "x-cfn-plan",
-    "Mode plan, CloudFormation",
+    "Mode plan",
     "The first, safe run: lists what would be deleted (root stack with its nested stacks, certificates stack, contract parameters).",
     "Green; nothing destroyed. The summary lists the resources by logical id and type.",
     "plan",
@@ -857,7 +800,7 @@ ds(
 )
 ds(
     "x-cfn-destroy",
-    "Mode destroy, CloudFormation",
+    "Mode destroy",
     "No backend publishes its target any more and the repository name is typed in confirm.",
     "Both stacks are deleted, the pointers are gone, the contract parameters of this repository are deleted, and the read-only check finds nothing left. DNS records stay with the DNS repository.",
     "destroy",
@@ -891,33 +834,13 @@ ds(
     fail=("xg", 1, "The request check refuses the confirmation."),
 )
 ds(
-    "x-tf-plan",
-    "Mode plan, Terraform",
-    "IAC_TOOL is terraform or unset: Terragrunt plans the destruction of both units.",
-    "Green; nothing destroyed. The summary lists the plan lines per unit.",
-    "plan",
-    "(empty)",
-    tool="tf",
-    note="Destroy and the later steps are skipped in mode plan.",
-)
-ds(
-    "x-tf-destroy",
-    "Mode destroy, Terraform",
-    "IAC_TOOL is terraform or unset, nothing published, confirmation typed.",
-    "Main unit, then certificates unit destroyed; pointers gone, own contract parameters deleted, nothing left.",
-    "destroy",
-    "repository name",
-    tool="tf",
-)
-ds(
     "x-left",
     "Something is left behind",
     "The destroy finished but the read-only check still finds a resource of this repository (deletes can lag; it retries 4 times).",
     "Red; the summary lists what is left.",
     "destroy",
     "repository name",
-    tool="tf",
-    fail=("xt", 8, "post_destroy_check.py exits 1."),
+    fail=("xc", 7, "post_destroy_check.py exits 1."),
 )
 
 # ------------------------------------------------------------------------------------------------ Drift check
@@ -928,12 +851,11 @@ def dr(
     title: str,
     desc: str,
     res: str,
-    tool: str = "cfn",
     ttype: str = "schedule",
     fail: tuple[str, int, str] | None = None,
     note: str | None = None,
 ) -> None:
-    run = ("fc", "f_cfn") if tool == "cfn" else ("ft", "f_tf")
+    run = ("fc", "f_cfn")
     notes = {"fg": "Front checks pass; the code planned is always develop."}
     if note:
         notes[run[0]] = note
@@ -947,7 +869,7 @@ def dr(
         ttype,
         "Daily 06:17 UTC" if ttype == "schedule" else "Run workflow",
         "develop (always checked out)",
-        [LOCKCF if tool == "cfn" else LOCKTF],
+        [LOCKCF],
         "drift-check.yml",
         st,
     )
@@ -955,8 +877,8 @@ def dr(
 
 dr(
     "f-cfn-none",
-    "No drift (CloudFormation, dev)",
-    "The daily run while dev is owned by CloudFormation. Every stack is IN_SYNC, the contract matches and every alarm watches its pointer's certificate.",
+    "No drift (dev)",
+    "The daily run. Every stack is IN_SYNC, the contract matches and every alarm watches its pointer's certificate.",
     "Green.",
     note="Nothing differs.",
 )
@@ -982,30 +904,6 @@ dr(
     fail=("fc", 3, "Alarm dimension and pointer differ."),
 )
 dr(
-    "f-tf-none",
-    "No drift (Terraform)",
-    "IAC_TOOL is terraform or unset and both plans are empty.",
-    "Green.",
-    tool="tf",
-    note="Exit code 0 for both units; the contract matches.",
-)
-dr(
-    "f-tf-drift",
-    "Plan not empty (Terraform)",
-    "Something changed outside Terraform, or a certificates unit still waits for the DNS repository (its pointers show as changes).",
-    "Red; the summary lists the changed addresses per unit.",
-    tool="tf",
-    fail=("ft", 5, "Exit code 2 for a unit: the last step fails the job."),
-)
-dr(
-    "f-tf-contract",
-    "Contract differs (Terraform)",
-    "Both plans are empty but the published contract differs from the current inputs.",
-    "Red; the summary lists the differences.",
-    tool="tf",
-    fail=("ft", 4, "contract_publisher.py diff exits 2; the final check still runs."),
-)
-dr(
     "f-manual",
     "Manual run, no drift",
     "Run workflow by hand from any branch: it still checks develop.",
@@ -1016,9 +914,9 @@ dr(
 
 DATA: dict[str, Any] = {
     "title": "Shared resources: GitHub Actions pipelines",
-    "subtitle": "Ten workflows: CI, the custom rules scan, Certificates DEV and PROD with the reusable certificates workflow, Deploy DEV and PROD with the reusable deployment, Destroy DEV and the daily drift check. Each deployment workflow runs CloudFormation or Terraform as the GitHub variable IAC_TOOL says (dev: CloudFormation).",
-    "asOf": "2026-12-08",
-    "source": ".github/workflows/*.yml, .github/actions/front-checks and setup-iac, aws/scripts (cert_gate, contract_publisher, changeset_guard, edge_inputs, plan_guard, post_destroy_check) (working tree of the spec 006 branch, not run); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
+    "subtitle": "Ten workflows: CI, the custom rules scan, Certificates DEV and PROD with the reusable certificates workflow, Deploy DEV and PROD with the reusable deployment, Destroy DEV and the daily drift check. Deployments use CloudFormation; the front checks refuse any other value of the GitHub variable IAC_TOOL, terraform included. CI still checks the Terraform code.",
+    "asOf": "2026-12-23",
+    "source": ".github/workflows/*.yml, .github/actions/front-checks and setup-iac, aws/scripts (cert_gate, contract_publisher, changeset_guard, edge_inputs, post_destroy_check) (working tree of the spec 008 branch, not run); behaviour of the scan tool from the documentation and code of nubesegura-checkov-custom-rules at v1.2.1",
     "files": files,
     "stages": stages,
     "scenarios": sc,

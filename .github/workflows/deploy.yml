@@ -1,8 +1,8 @@
 name: Deploy (reusable)
 
-# Provisions the API edge of one environment with the tool selected by the GitHub environment
-# variable IAC_TOOL (cloudformation | terraform, unset = terraform). Called by deploy-dev.yml and deploy-prod.yml; the GitHub
-# environment of the same name provides the secrets and variables and, for prod, the manual approval.
+# Provisions the API edge of one environment with CloudFormation; the front checks refuse any other value
+# of the GitHub environment variable IAC_TOOL (unset = cloudformation). Called by deploy-dev.yml and
+# deploy-prod.yml; the GitHub environment of the same name provides the secrets and variables and, for prod, the manual approval.
 on:
   workflow_call:
     inputs:
@@ -25,10 +25,6 @@ permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
   contents: read # Required for actions/checkout
 
-env:
-  TERRAFORM_VERSION: "1.16.2"
-  TERRAGRUNT_VERSION: "1.1.5"
-
 jobs:
   deploy:
     name: Deploy ${{ inputs.environment }}
@@ -46,8 +42,6 @@ jobs:
       API_WEIGHT_ECS: ${{ vars.API_WEIGHT_ECS }}
       API_WEIGHT_EKS: ${{ vars.API_WEIGHT_EKS }}
       API_WEIGHT_INSTANCE: ${{ vars.API_WEIGHT_INSTANCE }}
-      TG_NON_INTERACTIVE: "true"
-      TF_CLI_ARGS_plan: "-no-color"
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -413,129 +407,6 @@ jobs:
           python aws/scripts/contract_publisher.py publish --kind alias --env "$ENVIRONMENT" \
             --web-domain "$WEB_DOMAIN" $FLAGS --region "$REGION" \
             --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
-
-      # ---- Terraform job (IAC_TOOL terraform or unset) ----
-      # Same order as the CloudFormation job: fail fast on the certificates -> registry and contract check ->
-      # plan -> plan guard -> apply of the same saved plan -> publish the alias records last. The certificate
-      # ARNs reach the unit through its terragrunt dependency on the certificates unit (never from files).
-      - name: Read the Terraform configuration
-        id: tfconf
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments
-        env:
-          TARGET: ${{ inputs.environment }}
-          AWS_REGION: ${{ vars.AWS_REGION }}
-        run: |
-          # The provider region comes from env.hcl: the credentials must target the same one.
-          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" "$TARGET/env.hcl"; then
-            echo "::error file=aws/terraform/environments/$TARGET/env.hcl::AWS_REGION ($AWS_REGION) does not match aws_region in env.hcl"
-            exit 1
-          fi
-          web_domain=$(sed -nE 's/^\s*web_domain_name\s*=\s*"([^"]+)".*/\1/p' "$TARGET/env.hcl")
-          context=$(sed -nE 's/^\s*context\s*=\s*"([^"]+)".*/\1/p' root.hcl)
-          if [ -z "$web_domain" ] || [ -z "$context" ]; then
-            echo "::error::web_domain_name (env.hcl) or context (root.hcl) was not found"
-            exit 1
-          fi
-          hosts=api
-          flags=
-          if grep -qE '^\s*ws_host_enabled\s*=\s*true' "$TARGET/env.hcl"; then hosts="$hosts,ws"; flags="--ws"; fi
-          {
-            echo "web-domain=$web_domain"
-            echo "context=$context"
-            echo "hosts=$hosts"
-            echo "flags=$flags"
-          } >> "$GITHUB_OUTPUT"
-
-      # Fail fast, before anything is written: every needed pointer must exist and its certificate must be
-      # ISSUED, otherwise the run stops with "run Certificates <ENV> and the DNS repository first".
-      - name: Check the certificates (fail fast, Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        env:
-          HOSTS: ${{ steps.tfconf.outputs.hosts }}
-        run: |
-          {
-            echo "### Deploy ${ENVIRONMENT^^}"
-            echo "#### Certificates"
-          } >> "$GITHUB_STEP_SUMMARY"
-          python3 aws/scripts/cert_gate.py check --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
-            --summary-file "$GITHUB_STEP_SUMMARY"
-          echo >> "$GITHUB_STEP_SUMMARY"
-
-      # A registry read error or any invalid value (weights, names, zone ids, hosts) stops the run before the first write.
-      - name: Check the registry and build the contract (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        env:
-          CONTEXT: ${{ steps.tfconf.outputs.context }}
-          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
-          FLAGS: ${{ steps.tfconf.outputs.flags }}
-        run: |
-          path="/$CONTEXT/$ENVIRONMENT/api-backends/"
-          if ! aws ssm get-parameters-by-path --path "${path%/}" --recursive --query 'Parameters[].[Name,Value]' --output json > "$RUNNER_TEMP/registry-raw.json" 2> "$RUNNER_TEMP/registry.err"; then
-            echo "::error::Cannot read the backend registry $path; nothing was written"
-            exit 1
-          fi
-          jq 'map({(.[0]): .[1]}) | add // {}' "$RUNNER_TEMP/registry-raw.json" > "$RUNNER_TEMP/registry.json"
-          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
-          python3 aws/scripts/contract_publisher.py build --env "$ENVIRONMENT" --web-domain "$WEB_DOMAIN" $FLAGS \
-            --registry-file "$RUNNER_TEMP/registry.json" > "$RUNNER_TEMP/contract-preview.json"
-          echo "Registry and contract checked; nothing was written"
-
-      - name: Setup IaC Tooling
-        if: steps.front.outputs.iac-tool == 'terraform'
-        uses: ./.github/actions/setup-iac
-        with:
-          terraform-version: ${{ env.TERRAFORM_VERSION }}
-          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
-
-      # The plan is saved and the SAME file is applied: what the guard checks is what runs, also when
-      # the prod approval makes the job wait. One unit; the certificates unit is applied by Certificates <ENV>.
-      - name: Terragrunt Plan
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
-        run: terragrunt plan -out=tfplan
-
-      # Owner rule (2026-10-06): a plan that deletes or replaces anything (a replacement is delete + create)
-      # is refused with no exception; deletes are reviewed manual runs. Logic and tests: aws/scripts/plan_guard.py.
-      - name: Refuse destroys and replacements
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
-        run: |
-          set -o pipefail
-          terragrunt show -json tfplan > "$RUNNER_TEMP/plan.json"
-          python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan.json" | tee "$RUNNER_TEMP/guard.md"
-
-      - name: Terragrunt Apply
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
-        run: terragrunt apply tfplan
-
-      # Last: the weights and targets do not need the unit, so the alias records are published also when
-      # the plan was empty. Writes only changed parameters under dns-contract/ (alias kind).
-      - name: Publish the alias records (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        env:
-          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
-          FLAGS: ${{ steps.tfconf.outputs.flags }}
-          # Only the exact value "true" lets an empty registry remove the published alias records.
-          ALLOW_EMPTY_ALIASES: ${{ vars.ALLOW_EMPTY_ALIASES }}
-        run: |
-          echo "#### DNS contract" >> "$GITHUB_STEP_SUMMARY"
-          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
-          python3 aws/scripts/contract_publisher.py publish --kind alias --env "$ENVIRONMENT" \
-            --web-domain "$WEB_DOMAIN" $FLAGS --region "$REGION" \
-            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
-
-      - name: Summary of the API edge
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/api-hostname
-        env:
-          TARGET: ${{ inputs.environment }}
-        run: |
-          {
-            echo "#### API edge ($TARGET)"
-            echo "Host name: $(terragrunt output -raw api_domain_name)"
-          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the DNS contract
         if: ${{ !cancelled() }}
