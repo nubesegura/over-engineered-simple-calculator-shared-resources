@@ -13,12 +13,15 @@ terraform {
 dependency "certificates" {
   config_path = "../certificates"
 
-  # Mocks only for validate: a plan or apply must read the real, issued certificate ARNs.
+  # Offline only (spec 008): reading the outputs of the certificates unit runs `output`, which the root stops.
+  # The cutover spec removes skip_outputs; the mocks are never valid for a plan or an apply.
+  skip_outputs = true
+
   mock_outputs = {
     api_certificate_arn = "arn:aws:acm:us-east-2:000000000000:certificate/00000000-0000-0000-0000-000000000000"
     ws_certificate_arn  = "arn:aws:acm:us-east-2:000000000000:certificate/00000000-0000-0000-0000-000000000000"
   }
-  mock_outputs_allowed_terraform_commands = ["validate"]
+  mock_outputs_allowed_terraform_commands = ["fmt", "init", "validate", "render"]
 }
 
 inputs = {

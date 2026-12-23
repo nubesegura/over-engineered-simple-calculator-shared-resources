@@ -26,8 +26,7 @@ def stage(
 
 SETUP = "Runs the composite action .github/actions/setup-iac: Terraform 1.16.2 (no wrapper) and Terragrunt 1.1.5, downloaded and checked against its SHA256SUMS."
 FRONT = "Front checks"
-CFN = "IAC_TOOL is cloudformation"
-TF = "IAC_TOOL is terraform or unset"
+CFN = "IAC_TOOL is cloudformation or unset"
 DEPLOY_META = "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller, never cancels a running one)"
 CERT_META = (
     "ubuntu-latest, 60 min, environment: dev|prod, concurrency iac-<env> (set by the caller)"
@@ -48,7 +47,7 @@ def front(email: bool, branch: str) -> list[dict[str, Any]]:
         task("Check branch matches env", branch, FRONT),
         task(
             "Resolve the IaC tool",
-            "Reads the GitHub environment variable IAC_TOOL: cloudformation runs the CloudFormation steps, terraform or unset the Terraform steps; any other value stops the job.",
+            "Reads the GitHub environment variable IAC_TOOL: cloudformation or unset resolves to cloudformation; any other value, terraform included, stops the job.",
             FRONT,
         ),
         task("Check configuration", conf, FRONT),
@@ -148,6 +147,7 @@ stages = {
         [
             task("Check out code", "Gets the code.", "Checkout Repository"),
             task("Set up Python 3.14", "actions/setup-python with Python 3.14.", "Setup Python"),
+            task("Set up IaC tooling", SETUP, "Setup IaC Tooling"),
             task(
                 "Install dependencies",
                 "pip installs scripts/requirements-dev.txt (pytest, ruff, PyYAML, pinned).",
@@ -255,7 +255,7 @@ new_stages = {
             ),
             task(
                 "Install dependencies",
-                "pip installs scripts/requirements-dev.txt and cfn-lint 1.50.0.",
+                "pip installs scripts/requirements-dev.txt and cfn-lint 1.50.1.",
                 "Install Dependencies",
             ),
             task(
@@ -315,7 +315,7 @@ new_stages = {
         "deploy",
         "CloudFormation: checks",
         DEPLOY_META,
-        "Part 2 (IAC_TOOL cloudformation): everything is checked before the first write: certificates, registry and contract, packaging and the stack status.",
+        "Part 2: everything is checked before the first write: certificates, registry and contract, packaging and the stack status.",
         [
             task(
                 "Read the parameters",
@@ -356,7 +356,7 @@ new_stages = {
         "deploy",
         "CloudFormation: change set",
         DEPLOY_META,
-        "Part 3 (IAC_TOOL cloudformation): one change set with the nested stacks, the guard over root and nested change sets, the execution, and the alias records published last.",
+        "Part 3: one change set with the nested stacks, the guard over root and nested change sets, the execution, and the alias records published last.",
         [
             task(
                 "Create the change set",
@@ -397,77 +397,6 @@ new_stages = {
             ),
         ],
     ),
-    "d_tf_chk": stage(
-        "deploy.yml",
-        "deploy",
-        "Terraform: checks",
-        DEPLOY_META,
-        "Part 2 (IAC_TOOL terraform or unset): the same fail-fast checks as CloudFormation, before any plan.",
-        [
-            task(
-                "Read the configuration",
-                "AWS_REGION must equal aws_region in <env>/env.hcl; web domain from env.hcl, context from root.hcl; ws switch from env.hcl (Terraform has no ai host).",
-                "Read the Terraform configuration",
-                TF,
-            ),
-            task(
-                "Check the certificates", GATE, "Check the certificates (fail fast, Terraform)", TF
-            ),
-            task(
-                "Check registry, build contract",
-                REGISTRY,
-                "Check the registry and build the contract (Terraform)",
-                TF,
-            ),
-            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling", TF),
-        ],
-    ),
-    "d_tf_run": stage(
-        "deploy.yml",
-        "deploy",
-        "Terraform: plan and apply",
-        DEPLOY_META,
-        "Part 3 (IAC_TOOL terraform or unset): Terragrunt plans the main unit once, the plan guard reads that saved plan, the same file is applied, and the alias records are published last.",
-        [
-            task(
-                "Plan the main unit",
-                "terragrunt plan -out=tfplan in <env>/us-east-2/edge/api-hostname (topic and alarms). The certificate ARNs come from its dependency on the certificates unit.",
-                "Terragrunt Plan",
-                TF,
-            ),
-            task(
-                "Refuse deletes, replacements",
-                "aws/scripts/plan_guard.py check on the plan JSON: any delete or replacement is refused, with no exception; certificates and pointers are named apart.",
-                "Refuse destroys and replacements",
-                TF,
-            ),
-            task(
-                "Apply the saved plan",
-                "terragrunt apply tfplan: exactly what the guard checked.",
-                "Terragrunt Apply",
-                TF,
-            ),
-            task(
-                "Publish the alias records",
-                PUBLISH_ALIAS,
-                "Publish the alias records (Terraform)",
-                TF,
-            ),
-            task(
-                "Write the summary",
-                "Host name of the API edge (terragrunt output) in the job summary.",
-                "Summary of the API edge",
-                TF,
-            ),
-            task(
-                "Upload the DNS contract",
-                UPLOAD,
-                "Upload the DNS contract",
-                "not cancelled",
-                always=True,
-            ),
-        ],
-    ),
     "c_guard": stage(
         "certificates.yml",
         "certificates",
@@ -488,7 +417,7 @@ new_stages = {
         "certificates",
         "CloudFormation: change set",
         CERT_META,
-        "Part 2 (IAC_TOOL cloudformation): a change set of the certificates stack, guarded and executed. The certificates then wait for their validation records.",
+        "Part 2: a change set of the certificates stack, guarded and executed. The certificates then wait for their validation records.",
         [
             task(
                 "Read the parameters",
@@ -543,7 +472,7 @@ new_stages = {
         "certificates",
         "CloudFormation: validation",
         CERT_META,
-        "Part 3 (IAC_TOOL cloudformation): the validation records go to the DNS contract, then the job waits until the DNS repository has applied them and ACM issued the certificates.",
+        "Part 3: the validation records go to the DNS contract, then the job waits until the DNS repository has applied them and ACM issued the certificates.",
         [
             task(
                 "Locate the certificates",
@@ -562,92 +491,6 @@ new_stages = {
                 "cert_gate.py wait polls the stack for CERT_WAIT_MINUTES (default 45, 1-50), then checks the pointers. Green says 'run Deploy <ENV> now'; on timeout it names the pending host and the record to create.",
                 "Wait for the certificates",
                 CFN,
-            ),
-            task(
-                "Upload the validation contract",
-                "Uploads dns-contract.json as certificates-contract-<env> (30 days), unless the run was cancelled.",
-                "Upload the validation contract",
-                "not cancelled",
-                always=True,
-            ),
-        ],
-    ),
-    "c_tf1": stage(
-        "certificates.yml",
-        "certificates",
-        "Terraform: certificates",
-        CERT_META,
-        "Part 2 (IAC_TOOL terraform or unset): a first apply limited to the certificates, so their validation data exists, then the validation records go to the DNS contract.",
-        [
-            task(
-                "Read the configuration",
-                "AWS_REGION must equal aws_region in env.hcl; CERT_WAIT_MINUTES must be 1 to 50 when set; web domain and ws switch from env.hcl.",
-                "Read the Terraform configuration",
-                TF,
-            ),
-            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling", TF),
-            task(
-                "Plan the certificates only",
-                "terragrunt plan with -target on aws_acm_certificate.api (and .ws) in <env>/us-east-2/edge/certificates.",
-                "Plan the certificates only (Terraform)",
-                TF,
-            ),
-            task(
-                "Refuse deletes, replacements",
-                "plan_guard.py check on that plan: any delete or replacement is refused.",
-                "Refuse destroys and replacements (certificates only)",
-                TF,
-            ),
-            task(
-                "Apply the certificates",
-                "terragrunt apply of that saved plan.",
-                "Apply the certificates only (Terraform)",
-                TF,
-            ),
-            task(
-                "Locate the certificates",
-                "The ARNs come from the state of the unit (masked); cert_gate.py locate (up to 10 tries) writes the validation records.",
-                "Locate the certificates (Terraform)",
-                TF,
-            ),
-            task(
-                "Publish validation records",
-                "contract_publisher.py publish --kind validation (api and ws only).",
-                "Publish the validation records (Terraform)",
-                TF,
-            ),
-        ],
-    ),
-    "c_tf2": stage(
-        "certificates.yml",
-        "certificates",
-        "Terraform: wait, pointers",
-        CERT_META,
-        "Part 3 (IAC_TOOL terraform or unset): the full plan of the unit, whose apply waits for issuance and then creates the SSM pointers.",
-        [
-            task(
-                "Plan the full unit",
-                "terragrunt plan -out=tfplan of the certificates unit.",
-                "Plan the full unit (Terraform)",
-                TF,
-            ),
-            task(
-                "Refuse deletes, replacements",
-                "plan_guard.py check on the full plan.",
-                "Refuse destroys and replacements (full unit)",
-                TF,
-            ),
-            task(
-                "Apply and wait",
-                "terragrunt apply tfplan under a timeout of CERT_WAIT_MINUTES (default 45), capped at 40 minutes so the apply ends inside the job and the role session; the validation resources (create timeout 40 min) wait for ISSUED, then the pointers are created. A timeout says: apply the DNS repository, then run again.",
-                "Apply and wait for the certificates (Terraform)",
-                TF,
-            ),
-            task(
-                "Check the pointers",
-                "cert_gate.py check: every pointer exists and its certificate is ISSUED; the summary says 'run Deploy <ENV> now'.",
-                "Check the pointers (Terraform)",
-                TF,
             ),
             task(
                 "Upload the validation contract",
@@ -683,7 +526,7 @@ new_stages = {
         "destroy",
         "CloudFormation: teardown",
         DEV_META + ", 120 min",
-        "Part 2 (IAC_TOOL cloudformation): main root stack first (its nested stacks go with it), then the certificates stack, the pointer check, the contract parameters and leftover certificates. Mode plan only lists.",
+        "Part 2: main root stack first (its nested stacks go with it), then the certificates stack, the pointer check, the contract parameters and leftover certificates. Mode plan only lists.",
         [
             task(
                 "Refuse if a backend is live",
@@ -735,64 +578,6 @@ new_stages = {
             ),
         ],
     ),
-    "x_tf": stage(
-        "destroy-dev.yml",
-        "destroy",
-        "Terraform: teardown",
-        DEV_META + ", 120 min",
-        "Part 2 (IAC_TOOL terraform or unset): Terragrunt destroys the main unit, then the certificates unit; then the same pointer, contract and leftover certificate steps as CloudFormation.",
-        [
-            task(
-                "Check region, set up tools",
-                "AWS_REGION must equal aws_region in dev/env.hcl. " + SETUP,
-                ["Validate Terraform configuration", "Setup IaC Tooling"],
-                TF,
-            ),
-            task(
-                "Refuse if a backend is live",
-                BACKENDS,
-                "Check that no backend is still published",
-                TF,
-            ),
-            task(
-                "Plan the destruction",
-                "terragrunt run --all -- plan -destroy (lock timeout 300 s): main unit first, certificates unit after it.",
-                "Plan the destruction",
-                TF,
-            ),
-            task(
-                "Write the summary",
-                "Plan lines per unit and up to 150 resources that would be destroyed, in the job summary.",
-                "Summary of what would be destroyed",
-                TF,
-            ),
-            task(
-                "Destroy",
-                "terragrunt run --all -- destroy -auto-approve.",
-                "Destroy",
-                "mode is destroy",
-            ),
-            task(
-                "Check the pointers are gone",
-                POINTERS,
-                "Check the pointers (Terraform)",
-                "mode is destroy",
-            ),
-            task(
-                "Delete own contract params",
-                CONTRACT_DEL,
-                "Delete the contract parameters of this repository (Terraform)",
-                "mode is destroy",
-            ),
-            task(
-                "Delete leftover certificates",
-                LEFTOVER,
-                "Delete leftover certificates (Terraform)",
-                "mode is destroy",
-            ),
-            task("Verify nothing left", POST, "Verify nothing is left behind", "mode is destroy"),
-        ],
-    ),
     "f_guard": stage(
         "drift-check.yml",
         "drift",
@@ -815,7 +600,7 @@ new_stages = {
         "drift",
         "CloudFormation: drift",
         DEV_META,
-        "Part 2 (IAC_TOOL cloudformation), read only: stack drift, the DNS contract against the current inputs, and the alarm dimensions against the pointers. Both comparisons run even when an earlier step failed.",
+        "Part 2, read only: stack drift, the DNS contract against the current inputs, and the alarm dimensions against the pointers. Both comparisons run even when an earlier step failed.",
         [
             task(
                 "Read the dev parameters",
@@ -841,49 +626,6 @@ new_stages = {
                 "The CertificateArn dimension of every 30 and 7 day alarm must be the certificate its pointer names (masked).",
                 "Compare alarm dimensions with the certificate pointers",
                 CFN + ", not cancelled",
-                always=True,
-            ),
-        ],
-    ),
-    "f_tf": stage(
-        "drift-check.yml",
-        "drift",
-        "Terraform: drift",
-        DEV_META,
-        "Part 2 (IAC_TOOL terraform or unset): plans of both units with -detailed-exitcode, never an apply, and the same contract comparison.",
-        [
-            task(
-                "Read the configuration",
-                "AWS_REGION must equal env.hcl; web domain and ws switch from env.hcl.",
-                "Read the Terraform configuration",
-                TF,
-            ),
-            task("Set up Terraform, Terragrunt", SETUP, "Setup IaC Tooling", TF),
-            task(
-                "Plan both units",
-                "terragrunt plan -detailed-exitcode -lock=false for certificates, then api-hostname; 0 no changes, 2 changes, other error. The step itself always passes.",
-                "Terragrunt plans (detailed exit code)",
-                TF,
-            ),
-            task(
-                "Write the summary",
-                "Per unit: no drift, the changed addresses (run Certificates DEV or Deploy DEV after review), or the error lines.",
-                "Summary of the drift",
-                TF + ", not cancelled",
-                always=True,
-            ),
-            task(
-                "Compare the DNS contract",
-                "ARNs from the outputs of the certificates unit, cert_gate.py locate, then contract_publisher.py diff (exit code 2 = difference).",
-                "Compare the DNS contract (Terraform)",
-                TF + ", not cancelled",
-                always=True,
-            ),
-            task(
-                "Fail on drift or error",
-                "Exit code 2 or any error of either plan fails the job; 0 for both passes. Runs unless the run was cancelled.",
-                "Fail when there is drift or an error",
-                TF + ", not cancelled",
                 always=True,
             ),
         ],
@@ -916,7 +658,7 @@ files = {
         "triggers": ["manual only (no inputs; only main passes the branch check)"],
     },
     "certificates.yml": {
-        "role": "The reusable certificates workflow of one environment (one job, shown in parts): requests or updates the ACM certificates with the tool in IAC_TOOL, publishes their validation records in the DNS contract and waits until they are issued and their SSM pointers exist.",
+        "role": "The reusable certificates workflow of one environment (one job, shown in parts): requests or updates the ACM certificates with CloudFormation, publishes their validation records in the DNS contract and waits until they are issued and their SSM pointers exist.",
         "triggers": [
             "called by certificates-dev.yml and certificates-prod.yml (input environment; required secrets ROLE_ARN, AWS_ACCOUNT_ID)"
         ],
@@ -936,17 +678,17 @@ files = {
         ],
     },
     "deploy.yml": {
-        "role": "The reusable deployment of one environment (one job, shown in parts): the main CloudFormation root stack with its nested stacks, or the Terraform main unit, as IAC_TOOL says, then the alias records of the DNS contract.",
+        "role": "The reusable deployment of one environment (one job, shown in parts): the main CloudFormation root stack with its nested stacks, then the alias records of the DNS contract.",
         "triggers": [
             "called by deploy-dev.yml and deploy-prod.yml (input environment; required secrets ROLE_ARN, AWS_ACCOUNT_ID, SUPPORT_EMAIL)"
         ],
     },
     "destroy-dev.yml": {
-        "role": "Manual teardown of dev with the tool in IAC_TOOL: plan by default, typed confirmation to destroy. prod has no destroy workflow. DNS records are not touched: the DNS repository owns them.",
+        "role": "Manual teardown of the CloudFormation stacks of dev: plan by default, typed confirmation to destroy. prod has no destroy workflow. DNS records are not touched: the DNS repository owns them.",
         "triggers": ["manual (inputs mode = plan | destroy, confirm), from develop only"],
     },
     "drift-check.yml": {
-        "role": "Daily read-only drift check of dev with the tool in IAC_TOOL: stack drift or Terraform plans, plus the DNS contract comparison; fails when something differs or cannot be computed.",
+        "role": "Daily read-only drift check of dev: stack drift, alarm dimensions, plus the DNS contract comparison; fails when something differs or cannot be computed.",
         "triggers": ["schedule 17 6 * * * (daily 06:17 UTC)", "manual (no inputs)"],
     },
 }

@@ -5,9 +5,8 @@ name: Certificates (reusable)
 #      publishes their validation records in the DNS contract (kind "validation") and waits;
 #   2. the DNS repository applies the contract; ACM then issues the certificates, the stack completes
 #      and the pointers /<context>/<env>/<host>-certificate-arn exist. Then run Deploy <ENV>.
-# The tool is selected by the GitHub environment variable IAC_TOOL (cloudformation | terraform, unset =
-# terraform; two applies in one job). Called by certificates-dev.yml and
-# certificates-prod.yml (manual only). The concurrency group iac-<env> is set by the callers: the
+# CloudFormation only: the front checks refuse any other value of the GitHub environment variable
+# IAC_TOOL (unset = cloudformation). Called by certificates-dev.yml and certificates-prod.yml (manual only). The concurrency group iac-<env> is set by the callers: the
 # same group here would deadlock the run against its own caller.
 on:
   workflow_call:
@@ -24,10 +23,6 @@ on:
         description: Expected AWS account ID
         required: true
 
-env:
-  TERRAFORM_VERSION: "1.16.2"
-  TERRAGRUNT_VERSION: "1.1.5"
-
 permissions:
   id-token: write # Required for requesting the JWT for AWS OIDC
   contents: read # Required for actions/checkout
@@ -42,8 +37,6 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
       REGION: ${{ vars.AWS_REGION }}
-      TG_NON_INTERACTIVE: "true"
-      TF_CLI_ARGS_plan: "-no-color"
       PARAMS_FILE: aws/cloudformation/parameters/certificates-${{ inputs.environment }}-${{ vars.AWS_REGION }}.json
     steps:
       - name: Checkout Repository
@@ -60,165 +53,6 @@ jobs:
           role-arn: ${{ secrets.ROLE_ARN }}
           aws-account-id: ${{ secrets.AWS_ACCOUNT_ID }}
           role-session-name: gha-certs-${{ inputs.environment }}-${{ github.run_id }}
-
-      # ---- Terraform job (IAC_TOOL terraform or unset) ----
-      # Two applies in one job (spec 006, A12): the plan limited to the certificate resources creates the
-      # certificates (their validation data exists), the validation records are published, then the full
-      # plan runs and its apply waits for issuance and creates the pointers. Both plans pass the plan guard.
-      - name: Read the Terraform configuration
-        id: tfconf
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}
-        env:
-          AWS_REGION: ${{ vars.AWS_REGION }}
-          CERT_WAIT_MINUTES: ${{ vars.CERT_WAIT_MINUTES }}
-        run: |
-          # The provider region comes from env.hcl: the credentials must target the same one.
-          if ! grep -qE "^\s*aws_region\s*=\s*\"$AWS_REGION\"" env.hcl; then
-            echo "::error file=aws/terraform/environments/$ENVIRONMENT/env.hcl::AWS_REGION ($AWS_REGION) does not match aws_region in env.hcl"
-            exit 1
-          fi
-          if [[ -n "${CERT_WAIT_MINUTES:-}" ]] && ! [[ "$CERT_WAIT_MINUTES" =~ ^[0-9]+$ && "$CERT_WAIT_MINUTES" -ge 1 && "$CERT_WAIT_MINUTES" -le 50 ]]; then
-            echo "::error::CERT_WAIT_MINUTES must be a number from 1 to 50"
-            exit 1
-          fi
-          web_domain=$(sed -nE 's/^\s*web_domain_name\s*=\s*"([^"]+)".*/\1/p' env.hcl)
-          if [ -z "$web_domain" ]; then
-            echo "::error file=aws/terraform/environments/$ENVIRONMENT/env.hcl::web_domain_name was not found"
-            exit 1
-          fi
-          hosts=api
-          flags=
-          targets="-target=aws_acm_certificate.api"
-          if grep -qE '^\s*ws_host_enabled\s*=\s*true' env.hcl; then
-            hosts="$hosts,ws"
-            flags="--ws"
-            targets="$targets -target=aws_acm_certificate.ws"
-          fi
-          {
-            echo "web-domain=$web_domain"
-            echo "hosts=$hosts"
-            echo "flags=$flags"
-            echo "targets=$targets"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Setup IaC Tooling
-        if: steps.front.outputs.iac-tool == 'terraform'
-        uses: ./.github/actions/setup-iac
-        with:
-          terraform-version: ${{ env.TERRAFORM_VERSION }}
-          terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
-
-      - name: Plan the certificates only (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        env:
-          TARGETS: ${{ steps.tfconf.outputs.targets }}
-        run: |
-          echo "### Certificates ${ENVIRONMENT^^}" >> "$GITHUB_STEP_SUMMARY"
-          # shellcheck disable=SC2086 # TARGETS is a fixed list of -target switches
-          terragrunt plan $TARGETS -out=tfplan-certs
-
-      # Same rule as the CloudFormation change-set guard: a delete or a replacement is refused.
-      - name: Refuse destroys and replacements (certificates only)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        run: |
-          set -o pipefail
-          terragrunt show -json tfplan-certs > "$RUNNER_TEMP/plan-certs.json"
-          python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan-certs.json" | tee "$RUNNER_TEMP/guard-certs.md"
-
-      - name: Apply the certificates only (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        run: terragrunt apply tfplan-certs
-
-      # The ARNs come from the state of the unit (the certificate resources, which exist after the first
-      # apply); the pointers are not involved. They are masked in the log.
-      - name: Locate the certificates (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        env:
-          HOSTS: ${{ steps.tfconf.outputs.hosts }}
-          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
-        run: |
-          terragrunt show -json > "$RUNNER_TEMP/state.json"
-          arns=()
-          for host in ${HOSTS//,/ }; do
-            arn=$(jq -r --arg host "$host" '[.values.root_module.resources[]? | select(.type == "aws_acm_certificate" and .name == $host) | .values.arn][0] // empty' "$RUNNER_TEMP/state.json")
-            if [ -z "$arn" ]; then
-              echo "::error::The certificate of $host is not in the state of the certificates unit"
-              exit 1
-            fi
-            echo "::add-mask::$arn"
-            arns+=(--arn "$host=$arn")
-          done
-          rm -f "$RUNNER_TEMP/state.json"
-          for _ in $(seq 1 10); do
-            if python3 "$GITHUB_WORKSPACE/aws/scripts/cert_gate.py" locate --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION" \
-              --web-domain "$WEB_DOMAIN" "${arns[@]}" --records-out "$RUNNER_TEMP/validations.json" > "$RUNNER_TEMP/locate.log"; then
-              cat "$RUNNER_TEMP/locate.log"
-              exit 0
-            fi
-            sleep 15
-          done
-          cat "$RUNNER_TEMP/locate.log"
-          exit 1
-
-      # Before waiting: the DNS repository needs these records to validate the certificates.
-      - name: Publish the validation records (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        env:
-          WEB_DOMAIN: ${{ steps.tfconf.outputs.web-domain }}
-          FLAGS: ${{ steps.tfconf.outputs.flags }}
-        run: |
-          echo "### Validation records" >> "$GITHUB_STEP_SUMMARY"
-          # shellcheck disable=SC2086 # FLAGS is a fixed list of switches (--ws)
-          python3 aws/scripts/contract_publisher.py publish --kind validation --env "$ENVIRONMENT" \
-            --web-domain "$WEB_DOMAIN" $FLAGS --validations "$RUNNER_TEMP/validations.json" --region "$REGION" \
-            --summary "$GITHUB_STEP_SUMMARY" --artifact "$RUNNER_TEMP/dns-contract.json"
-
-      - name: Plan the full unit (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        run: terragrunt plan -out=tfplan
-
-      - name: Refuse destroys and replacements (full unit)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        run: |
-          set -o pipefail
-          terragrunt show -json tfplan > "$RUNNER_TEMP/plan.json"
-          python3 "$GITHUB_WORKSPACE/aws/scripts/plan_guard.py" check "$RUNNER_TEMP/plan.json" | tee "$RUNNER_TEMP/guard.md"
-
-      # The apply waits for ISSUED (the validation resource) inside this session and then creates the
-      # pointers. The wait is bounded by CERT_WAIT_MINUTES (default 45, 1-50) and capped at 40 minutes here.
-      - name: Apply and wait for the certificates (Terraform)
-        id: tfapply
-        if: steps.front.outputs.iac-tool == 'terraform'
-        working-directory: aws/terraform/environments/${{ inputs.environment }}/us-east-2/edge/certificates
-        env:
-          CERT_WAIT_MINUTES: ${{ vars.CERT_WAIT_MINUTES }}
-        run: |
-          minutes="${CERT_WAIT_MINUTES:-45}"
-          # The job (60 min) and the role session (3600 s) also cover the front checks, the plans and the
-          # kill-after grace: cap the wait so the apply ends by itself and never leaves the state lock behind.
-          if [ "$minutes" -gt 40 ]; then minutes=40; fi
-          rc=0
-          timeout --signal=INT --kill-after=120 "${minutes}m" terragrunt apply tfplan || rc=$?
-          if [ "$rc" -eq 124 ]; then
-            echo "::error::The certificates are still pending after $minutes minutes; apply the DNS repository, then run Certificates ${ENVIRONMENT^^} again (the records are in the job summary)"
-          fi
-          exit "$rc"
-
-      # Pointers checked: every pointer exists and its certificate is ISSUED.
-      - name: Check the pointers (Terraform)
-        if: steps.front.outputs.iac-tool == 'terraform'
-        env:
-          HOSTS: ${{ steps.tfconf.outputs.hosts }}
-        run: |
-          python3 aws/scripts/cert_gate.py check --env "$ENVIRONMENT" --hosts "$HOSTS" --region "$REGION"
-          echo "Certificates ${ENVIRONMENT^^} are issued and published: run Deploy ${ENVIRONMENT^^} now." >> "$GITHUB_STEP_SUMMARY"
 
       # ---- CloudFormation job (IAC_TOOL cloudformation) ----
       - name: Read the versioned parameters

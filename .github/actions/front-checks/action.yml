@@ -15,7 +15,7 @@ inputs:
     required: false
     default: ${{ github.ref }}
   iac-tool:
-    description: Value of the GitHub environment variable IAC_TOOL (cloudformation, terraform or empty = terraform)
+    description: Value of the GitHub environment variable IAC_TOOL (cloudformation or empty = cloudformation)
     required: false
     default: ""
   aws-region:
@@ -45,7 +45,7 @@ inputs:
 
 outputs:
   iac-tool:
-    description: Resolved tool of the environment, cloudformation or terraform
+    description: Resolved tool of the environment, always cloudformation
     value: ${{ steps.tool.outputs.tool }}
 
 runs:
@@ -67,7 +67,8 @@ runs:
             ;;
         esac
 
-    # IAC_TOOL: cloudformation runs the CloudFormation steps; terraform or unset runs the Terraform ones.
+    # CloudFormation is the only tool that deploys this repository (spec 008). Any other value, terraform
+    # included, stops the run here, before credentials exist. The messages do not echo the value.
     - name: Resolve the IaC tool
       id: tool
       shell: bash
@@ -75,14 +76,14 @@ runs:
         IAC_TOOL: ${{ inputs.iac-tool }}
         TARGET: ${{ inputs.environment }}
       run: |
-        case "${IAC_TOOL:-terraform}" in
-          cloudformation | terraform) echo "tool=${IAC_TOOL:-terraform}" >> "$GITHUB_OUTPUT" ;;
+        case "${IAC_TOOL:-cloudformation}" in
+          cloudformation) echo "tool=cloudformation" >> "$GITHUB_OUTPUT" ;;
           *)
-            echo "::error::IAC_TOOL in the '$TARGET' GitHub environment must be cloudformation, terraform or unset"
+            echo "::error::IAC_TOOL in the '$TARGET' GitHub environment must be cloudformation or unset"
             exit 1
             ;;
         esac
-        echo "IaC tool of $TARGET: ${IAC_TOOL:-terraform}"
+        echo "IaC tool of $TARGET: cloudformation"
 
     - name: Check the configuration
       shell: bash
