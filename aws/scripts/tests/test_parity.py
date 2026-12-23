@@ -120,6 +120,28 @@ class ParityTest(unittest.TestCase):
                 hcl_value(text, "ws_host_enabled") == "true", params["WsHostEnabled"] == "true"
             )
             self.assertEqual(hcl_value(text, "env").strip('"'), params["EnvironmentType"])
+            self.assertEqual(
+                hcl_value(text, "ai_host_enabled") == "true", params["AiHostEnabled"] == "true"
+            )
+
+    def test_the_terraform_alarms_notify_on_alarm_and_on_ok(self):
+        """The simulated tests cannot read the arguments of a child module."""
+        component = os.path.join(ENVIRONMENTS, "..", "components", "api-hostname")
+        text = read_text(component, "main.tf")
+        for argument in ("alarm_action_arns", "ok_action_arns"):
+            self.assertRegex(text, rf"\b{argument}\s*=\s*local\.alarm_actions\b")
+
+    def test_the_terraform_certificate_pointers_take_the_issued_arn(self):
+        """Mocked runs give the pending and the issued ARN the same value."""
+        component = os.path.join(ENVIRONMENTS, "..", "components", "certificates")
+        self.assertRegex(
+            read_text(component, "main.tf"),
+            r"\bvalue\s*=\s*module\.certificate\[each\.key\]\.certificate_arn\b",
+        )
+        self.assertRegex(
+            read_text(component, "outputs.tf"),
+            r"\bcertificate_arn\s*=\s*module\.certificate\[k\]\.certificate_arn\b",
+        )
 
     def test_both_parameter_files_hold_the_same_shared_values(self):
         """Certificates and api-hostname files repeat the domain and switches: no divergence."""

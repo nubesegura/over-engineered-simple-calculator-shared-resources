@@ -18,10 +18,11 @@ locals {
   # Certificate expiry alarms. GitHub environment secret SUPPORT_EMAIL.
   alert_email = get_env("SUPPORT_EMAIL", try(local.local_secrets.SUPPORT_EMAIL, "alerts-prod@example.com"))
 
-  # --- WebSocket host ---
-  # Certificate (certificates unit), SSM pointer and expiry alarms (api-hostname unit) for wss.<web_domain_name>. Explicit switch, not
-  # derived from the environment name.
+  # --- WebSocket and AI hosts ---
+  # Certificate and SSM pointer (certificates unit) of wss.<web_domain_name> and ai.<web_domain_name>; their alarms
+  # follow from the issued certificates. Explicit switches, not derived from the environment name.
   ws_host_enabled = false
+  ai_host_enabled = false
 
   # --- API backends ---
   # Routing weights (0-255) of the backends behind api.<web_domain_name>, from the GitHub

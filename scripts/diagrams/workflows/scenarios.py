@@ -145,7 +145,7 @@ c(
 c(
     "ci-val",
     "Module does not validate",
-    "A Terraform error in aws/terraform/modules/certificates or api-hostname (unknown variable, bad reference).",
+    "A Terraform error in aws/terraform/components/certificates or api-hostname (unknown variable, bad reference).",
     "Red; the other jobs still finish.",
     ci("ci.yml", "val", 1, "terraform validate fails."),
 )

@@ -99,8 +99,13 @@ stages = {
             ),
             task(
                 "Check Terraform format",
-                "terraform fmt -check -recursive on aws/terraform/modules; any unformatted file fails the job.",
+                "terraform fmt -check -recursive on aws/terraform/components; any unformatted file fails the job.",
                 "Terraform Format",
+            ),
+            task(
+                "Check the block pins",
+                "aws/scripts/block_pins.py: every module source is a central block at a tag whose commit is recorded in block-pins.txt.",
+                "Check the block pins",
             ),
             task(
                 "Check Terragrunt format",
@@ -124,7 +129,7 @@ stages = {
         "terraform-validate",
         "Terraform validate",
         "ubuntu-latest, no credentials",
-        "Initialises the certificates and api-hostname modules without a backend and validates them. No AWS call.",
+        "Initialises the certificates and api-hostname components without a backend, validates and tests them. No AWS call.",
         [
             task(
                 "Check out, set up tools",
@@ -132,9 +137,9 @@ stages = {
                 ["Checkout Repository", "Setup IaC Tooling"],
             ),
             task(
-                "Validate both modules",
-                "terraform init -backend=false and terraform validate in aws/terraform/modules/certificates, then api-hostname.",
-                "Validate Modules",
+                "Validate and test both components",
+                "terraform init -backend=false, validate and test (simulated providers) in aws/terraform/components/certificates, then api-hostname.",
+                "Validate and test the components",
             ),
         ],
     ),

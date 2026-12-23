@@ -183,8 +183,8 @@ def terragrunt(unit: Path, *args: str, bucket: str = "false-bucket-name") -> tup
         "TG_NON_INTERACTIVE": "true",
         "TG_STATE_BUCKET": bucket,
     }
-    if "TF_PLUGIN_CACHE_DIR" in os.environ:
-        env["TF_PLUGIN_CACHE_DIR"] = os.environ["TF_PLUGIN_CACHE_DIR"]
+    # Plugin cache and git URL rewrites (a mirror of the block repository) of the caller, when set.
+    env.update({k: v for k, v in os.environ.items() if k.startswith(("TF_PLUGIN_CACHE", "GIT_"))})
     result = subprocess.run(
         ["terragrunt", *args],
         cwd=unit,

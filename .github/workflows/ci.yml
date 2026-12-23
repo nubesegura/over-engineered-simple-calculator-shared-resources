@@ -40,7 +40,11 @@ jobs:
           terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
 
       - name: Terraform Format
-        run: terraform fmt -check -recursive aws/terraform/modules
+        run: terraform fmt -check -recursive aws/terraform/components
+
+      # Every source is a central block at a tag whose commit is recorded in block-pins.txt. No credentials.
+      - name: Check the block pins
+        run: python3 aws/scripts/block_pins.py
 
       - name: Terragrunt HCL Format
         working-directory: aws/terraform/environments
@@ -84,13 +88,14 @@ jobs:
           terraform-version: ${{ env.TERRAFORM_VERSION }}
           terragrunt-version: ${{ env.TERRAGRUNT_VERSION }}
 
-      - name: Validate Modules
+      - name: Validate and test the components
         run: |
           set -euo pipefail
-          for module in certificates api-hostname; do
-            echo "::group::terraform validate aws/terraform/modules/$module"
-            terraform -chdir="aws/terraform/modules/$module" init -backend=false -input=false
-            terraform -chdir="aws/terraform/modules/$module" validate
+          for component in certificates api-hostname; do
+            echo "::group::terraform validate and test aws/terraform/components/$component"
+            terraform -chdir="aws/terraform/components/$component" init -backend=false -input=false
+            terraform -chdir="aws/terraform/components/$component" validate
+            terraform -chdir="aws/terraform/components/$component" test
             echo "::endgroup::"
           done
 

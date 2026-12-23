@@ -34,7 +34,7 @@ refuses a plan where every published backend has weight 0. The deploy summary li
 
 | Path | Content |
 |---|---|
-| `aws/terraform/modules/api-hostname/` | Terraform module (certificate, records, alarms) |
+| `aws/terraform/components/` | Terraform components on the central blocks: `certificates/` (certificates, SSM pointers) and `api-hostname/` (alert topic, alarms) |
 | `aws/terraform/environments/` | Terragrunt root (`root.hcl`), `common/` unit and, per environment, `env.hcl`, `_global/` and the active region `us-east-2/` (`region.hcl`, unit at `edge/api-hostname/`) |
 | `aws/cloudformation/` | CloudFormation twin of the module (`IAC_TOOL=cloudformation`, used by `dev`) |
 | `aws/scripts/` | `plan_guard.py`, `post_destroy_check.py` and their tests |
