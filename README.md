@@ -6,10 +6,10 @@ redeploys the web page, and a new backend is added in one place.
 
 ## What is here
 
-- A regional ACM certificate for `api.<web domain>`, validated in Route 53, published in SSM at
-  `/oecalc/<env>/api-certificate-arn` (the backends read it).
-- Weighted Route 53 alias records, one per backend that published its target in
-  `/oecalc/<env>/api-backends/<name>/{dns-name,hosted-zone-id}`.
+- A regional ACM certificate for `api.<web domain>` (and, in `dev`, `wss` and `ai`), published in SSM at
+  `/oecalc/<env>/<host>-certificate-arn` (the backends read it).
+- The DNS records as a contract in SSM, applied by the DNS repository: certificate validation and one weighted alias per
+  backend that published its target in `/oecalc/<env>/api-backends/<name>/{dns-name,hosted-zone-id}`.
 - Certificate expiry alarms (30 and 7 days) and their SNS topic with an email subscription.
 
 Not here: the web page and Cognito (`over-engineered-simple-calculator-webpage`), the backends, the
@@ -27,17 +27,17 @@ Weights are GitHub environment variables, one per backend, 0 to 255 (unset count
 | `API_WEIGHT_INSTANCE` | Instance version (later) |
 
 Change the variable(s) of the environment, then run the workflow **Deploy DEV** (or **Deploy PROD**) by hand:
-only this repository deploys. A backend that has not published its target gets no record, and the module
-refuses a plan where every published backend has weight 0. The deploy summary lists the active weights.
+then apply the DNS contract from the DNS repository. A backend that has not published its target gets no record,
+and the run fails when every published backend has weight 0. The deploy summary lists the published records.
 
 ## Layout
 
 | Path | Content |
 |---|---|
 | `aws/terraform/components/` | Terraform components on the central blocks: `certificates/` (certificates, SSM pointers) and `api-hostname/` (alert topic, alarms) |
-| `aws/terraform/environments/` | Terragrunt root (`root.hcl`), `common/` unit and, per environment, `env.hcl`, `_global/` and the active region `us-east-2/` (`region.hcl`, unit at `edge/api-hostname/`) |
-| `aws/cloudformation/` | CloudFormation twin of the module (`IAC_TOOL=cloudformation`, used by `dev`) |
-| `aws/scripts/` | `plan_guard.py`, `post_destroy_check.py` and their tests |
+| `aws/terraform/environments/` | Terragrunt root (`root.hcl`), `common/` units and, per environment, `env.hcl`, `_global/` and the active region `us-east-2/` (`region.hcl`, units at `edge/certificates/` and `edge/api-hostname/`) |
+| `aws/cloudformation/` | CloudFormation templates and parameters: what `dev` and `prod` deploy (Terraform is prepared, not deployed) |
+| `aws/scripts/` | Certificate gate, DNS contract publisher, change set guard, post-destroy check and their tests |
 | `.github/workflows/` | `ci.yml` and the deployment workflows (`develop` deploys `dev`, `main` deploys `prod`; on push only when the repository variable `DEPLOY_ON_PUSH` is `true`, a manual run always deploys) |
 
 Cloud roots are isolated under `aws/` (an `azure/` root can be added later without touching it). Local-only helper scripts live in `.github/workflows-local/` and are not versioned, nor is the management-account parameters file. The local `secrets.yml` is read from `aws/terraform/environments/<env>/secrets.yml` (git-ignored).
@@ -54,14 +54,16 @@ Cloud roots are isolated under `aws/` (an `azure/` root can be added later witho
 ## Deployment
 
 GitHub environment `dev` or `prod` needs the secrets `ROLE_ARN`, `AWS_ACCOUNT_ID` and `SUPPORT_EMAIL`, and the
-variables `AWS_REGION`, `ROUTE53_ZONE_ID` and the `API_WEIGHT_*` above. The deployment refuses any plan that
-destroys or replaces a resource, except retiring the weighted record of a backend that was destroyed: those need a
-reviewed manual run. A daily drift check (dev) reports differences without applying.
+variables `AWS_REGION` and the `API_WEIGHT_*` above. Run **Certificates** first, then **Deploy**. The deployment refuses
+any change set that removes or replaces a resource: those need a reviewed manual run. A daily drift check (dev) reports
+differences without changing anything.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md): components, resource inventory, flows, deployment order, trust boundaries.
 - [Technical guide](docs/technical.md): state keys, variables, workflows, adding a backend, switching weights.
+- [IaC resource mapping](docs/iac-resource-mapping.md): Terraform and CloudFormation, piece by piece.
+- [DNS contract](docs/dns-contract.md): the records this repository publishes for the DNS repository.
 - [ADR 0001](docs/adr/0001-api-edge-in-a-shared-repository.md): why the API edge lives here.
 - [ADR 0002](docs/adr/0002-ai-custom-domain-host.md): dedicated ACM certificate and DNS alias for the AI backend host.
 - [Migrations](docs/migrations/README.md): how resources are moved between Terraform states.
