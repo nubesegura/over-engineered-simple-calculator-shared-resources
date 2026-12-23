@@ -17,9 +17,9 @@ updates:
     schedule:
       interval: weekly
 
-  # Provider constraints of the Terraform modules.
+  # Provider constraints of the Terraform components.
   - package-ecosystem: terraform
     directories:
-      - /aws/terraform/modules/*
+      - /aws/terraform/components/*
     schedule:
       interval: weekly

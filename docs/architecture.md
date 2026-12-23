@@ -136,6 +136,103 @@ destructive actions used only by destroy-dev or the `ROLLBACK_COMPLETE` cleanup;
 Reader role for the DNS repository (baseline): `ssm:GetParameter`, `GetParameters` on `/oecalc/<env>/dns-contract/*`,
 `GetParametersByPath` on `/oecalc/<env>/dns-contract`; recommended SCP denying contract writes to every other principal.
 
+### Delta 2026-12-23: Terraform on the central blocks (not built, not deployed)
+
+Status: design approved on 2026-12-23. The block, the input and the components below are not built yet, and nothing is
+deployed with Terraform. CloudFormation is the only tool that deploys this repository. The Terraform version will be
+rebuilt on the blocks of `nubesegura-terraform-modules` and proven offline with simulated providers; nothing is planned
+against AWS, imported or replaced. Decision record: [ADR 0003](adr/0003-dual-iac-terraform-and-cloudformation.md), amendment of the same date.
+
+**1. New central block `acm-certificate`** (release C, next free minor version). One call is one public certificate for
+one host name. Another Region (for example `us-east-1` for CloudFront) is chosen by the caller with
+`providers = { aws = aws.<alias> }` and the matching `region_code`.
+
+| Input | Type, default | Rule |
+|---|---|---|
+| `context`, `region_code`, `env_type`, `descriptor` | string, required | Same validations as the other blocks; they build the tag `Name = acm-<region_code>-<context>-<descriptor>-<env_type>` |
+| `domain_name` | string, required | Lowercase full host name, at most 64 characters, no wildcard |
+| `wait_for_issuance` | bool, `true` | `false` creates the certificate and does not wait |
+| `issuance_timeout_minutes` | number, `45` | Whole number from 1 to 120; used only while waiting |
+
+| Output | Value |
+|---|---|
+| `certificate_arn` | ARN of the **issued** certificate, taken from the validation resource; `null` when `wait_for_issuance` is `false` |
+| `pending_certificate_arn` | ARN as soon as the certificate exists, possibly not issued; never for a pointer, a listener or a distribution |
+| `validation_record` | `{ name, type, value }` of the only validation record |
+| `domain_name` | The host name |
+| `effective_settings` | `validation_method`, `key_algorithm`, `wait_for_issuance`, `issuance_timeout_minutes`, `name_tag` (for the tests of the components) |
+
+Fixed inside, not inputs: DNS validation, `RSA_2048`, no alternative names, not exportable, never imported, create before
+destroy, and a stop when ACM does not return exactly one validation record. The block has no DNS resource, no hosted zone
+and no alarm. The wait passes no record names, so it only watches the certificate until ACM issues it.
+
+**2. `sns-topic` without a customer key.** One new input and one input that becomes optional; callers that pass a key see
+no change.
+
+| Input | Type, default | Rule |
+|---|---|---|
+| `disable_kms_encryption` | bool, `false` | `true` creates the topic with no KMS key: message bodies are not encrypted at rest with KMS |
+| `kms_key_id` | string, `null` (was required) | Required and not empty while the first input is `false`; must be `null` when it is `true` |
+
+The pattern follows `elasticache-redis`, but not its name `use_service_managed_key`: a topic without a key uses no managed
+key, and the key managed by AWS for SNS would stop CloudWatch from publishing. The TLS-only policy stays in both cases.
+
+**3. Hosts as a map.** Two units, as today. The certificates component holds the only list of hosts:
+
+| Key (names, pointers, alarms) | Public label | Created in |
+|---|---|---|
+| `api` | `api` | `dev`, `prod` |
+| `ws` | `wss` | `dev` (`ws_host_enabled`) |
+| `ai` | `ai` | `dev` (`ai_host_enabled`, new switch in `env.hcl`) |
+
+- `certificates`: inputs `web_domain_name`, `ws_host_enabled`, `ai_host_enabled`, `pending_hosts` (set of host keys, empty by
+  default, only enabled hosts) and the naming inputs. For each enabled host, one `acm-certificate` call (`descriptor` =
+  key, `wait_for_issuance` = the key is not in `pending_hosts`). For each host that is not pending, one plain parameter
+  `/oecalc/<env>/<key>-certificate-arn` with the description and the tag `Name = ssmp-...` of the template, whose value is
+  `certificate_arn`, never `pending_certificate_arn`. Outputs, both maps by key: `certificates`
+  (`{ domain_name, certificate_arn }`, without pending hosts) and `validation_records` (every enabled host).
+- `api-hostname`: input `certificates` (the map above) and the e-mail; it has no switch of its own, so the two units cannot
+  disagree. One `sns-topic` call (`descriptor = "api-alerts"`, `disable_kms_encryption = true`,
+  `allow_cloudwatch_alarms = true`) and one `cloudwatch-alarm` call with the keys `<key>-30d` and `<key>-7d`, the topic
+  as alarm and OK action, and the texts and thresholds of `nested/monitoring.yaml`. Outputs: `alerts_topic_arn` and
+  `alarm_names`. It is applied after the certificates are issued.
+- `region_code` comes from the root. This table replaces the "Terraform (later)" row of the spec 006 delta, and `ai` stops
+  being a CloudFormation-only host in the code (deviation D1).
+
+**First issuance of a host (for the cutover change; nothing runs today).** The DNS zone lives in another account, so the
+validation record must leave this repository before ACM can issue the certificate:
+
+1. Apply `certificates` with the new host in `pending_hosts`: the certificate is requested, the run does not wait, and no
+   pointer or alarm exists for that host. The other hosts keep theirs.
+2. Publish `validation_records` in the DNS contract, as the Certificates workflow does today; the DNS repository, owner of
+   the zone, applies the record.
+3. Remove the host from `pending_hosts` and apply again: this run waits for the issuance and then creates the pointer. Then
+   apply `api-hostname` for its alarms.
+
+`pending_hosts` is a list and not one switch for the unit, because a single switch would delete the pointers of the hosts
+already in service. For the same reason, a host with a pointer never goes back to the list. No `-target` is needed.
+
+ACM stops trying 72 hours after the request, and applying again does not revive that certificate. The recovery is a
+reviewed replacement of that certificate alone, with its host in `pending_hosts`, and then steps 2 and 3; the DNS record
+already applied stays valid for the same name and account.
+
+**4. Accepted differences against CloudFormation (closed list).** Names, hosts, parameters, thresholds, alarm texts, the
+five tags and the `Name` tags are equal; any other difference is a defect.
+
+| # | Difference | Cause | Noticed by an operator |
+|---|---|---|---|
+| 1 | The topic policy has an `Id` and also denies `sns:Subscribe` without TLS | `sns-topic` block | No (stricter; the e-mail subscription is created over TLS) |
+| 2 | When validation takes too long, the run fails and the next run waits again for the same certificate. CloudFormation keeps the stack in progress and may request a new certificate. After 72 hours without validation, Terraform needs the reviewed replacement described above | Validation resource of the provider | **Yes** |
+| 3 | No stacks, outputs, change sets or `aws:cloudformation:*` tags. Terraform has its state and a plan | Tool | **Yes** |
+| 4 | The alert e-mail is stored in the Terraform state (CloudFormation hides it with `NoEcho`), and reserved example addresses are refused | Tool and `sns-topic` block | **Yes**: a run without the real address stops |
+| 5 | While one certificate is being waited for, no new pointer is created or changed, not even for hosts already issued. CloudFormation writes each pointer as soon as its own certificate is issued. Existing pointers stay | Terraform waits for the whole map of certificates; a new host in `pending_hosts` avoids it | **Yes** |
+
+**Acceptance checks.** `dev` values give 3 certificates, 3 pointers, 1 topic and 6 alarms; `prod` values give 1, 1, 1 and
+2. A disabled host creates nothing. A pointer never holds a pending certificate. A host in
+`pending_hosts` gives a certificate and a validation record but no pointer, and the other hosts do not change. Wait on and off, a second Region, a
+missing key without the opt-out, and a key together with the opt-out are tested in the central repository, whose existing
+tests pass unmodified.
+
 ## Flows
 
 1. **Certificate:** Terraform requests the certificate, writes the validation CNAME in the hosted zone, waits for

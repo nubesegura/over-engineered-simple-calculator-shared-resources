@@ -4,7 +4,7 @@
 
 | Path | Content |
 |---|---|
-| `aws/terraform/modules/api-hostname/` | `main.tf` (certificate, validation, SSM), `records.tf` (backend registry, weights guard, records), `monitoring.tf` (topic, policy, subscription, alarms), `variables.tf`, `outputs.tf`, `versions.tf` (the adoption file is kept only as a reference in `docs/migrations/001-move-api-edge/imports.tf.example`) |
+| `aws/terraform/components/` | `certificates/` (certificates, SSM pointers) and `api-hostname/` (alert topic, alarms), each with `main.tf`, `variables.tf`, `outputs.tf`, `versions.tf`, `tests/` |
 | `aws/terraform/environments/root.hcl` | Provider with default tags, S3 remote state, `context = oecalc`; reads `region.hcl` and falls back to `env.hcl` |
 | `aws/terraform/environments/common/api-hostname.hcl` | Unit shared by both environments |
 | `aws/terraform/environments/{dev,prod}/env.hcl` | Region, web domain, hosted zone, alert email, weights |

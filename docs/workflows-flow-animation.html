@@ -181,12 +181,22 @@ const DATA = {
     },
     {
      "t": "Check Terraform format",
-     "do": "terraform fmt -check -recursive on aws/terraform/modules; any unformatted file fails the job.",
+     "do": "terraform fmt -check -recursive on aws/terraform/components; any unformatted file fails the job.",
      "steps": [
       "Terraform Format"
      ],
      "lines": [
       42
+     ]
+    },
+    {
+     "t": "Check the block pins",
+     "do": "aws/scripts/block_pins.py: every module source is a central block at a tag whose commit is recorded in block-pins.txt.",
+     "steps": [
+      "Check the block pins"
+     ],
+     "lines": [
+      46
      ]
     },
     {
@@ -196,7 +206,7 @@ const DATA = {
       "Terragrunt HCL Format"
      ],
      "lines": [
-      45
+      49
      ]
     },
     {
@@ -206,7 +216,7 @@ const DATA = {
       "Validate mandatory tags in root.hcl"
      ],
      "lines": [
-      49
+      53
      ]
     },
     {
@@ -216,7 +226,7 @@ const DATA = {
       "Validate S3 remote state"
      ],
      "lines": [
-      65
+      69
      ]
     }
    ]
@@ -226,7 +236,7 @@ const DATA = {
    "job": "terraform-validate",
    "name": "Terraform validate",
    "meta": "ubuntu-latest, no credentials",
-   "summary": "Initialises the certificates and api-hostname modules without a backend and validates them. No AWS call.",
+   "summary": "Initialises the certificates and api-hostname components without a backend, validates and tests them. No AWS call.",
    "tasks": [
     {
      "t": "Check out, set up tools",
@@ -236,18 +246,18 @@ const DATA = {
       "Setup IaC Tooling"
      ],
      "lines": [
-      78,
-      81
+      82,
+      85
      ]
     },
     {
-     "t": "Validate both modules",
-     "do": "terraform init -backend=false and terraform validate in aws/terraform/modules/certificates, then api-hostname.",
+     "t": "Validate and test both components",
+     "do": "terraform init -backend=false, validate and test (simulated providers) in aws/terraform/components/certificates, then api-hostname.",
      "steps": [
-      "Validate Modules"
+      "Validate and test the components"
      ],
      "lines": [
-      87
+      91
      ]
     }
    ]
@@ -266,7 +276,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      214
+      219
      ]
     },
     {
@@ -276,7 +286,7 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      217
+      222
      ]
     },
     {
@@ -286,7 +296,7 @@ const DATA = {
       "Setup IaC Tooling"
      ],
      "lines": [
-      223
+      228
      ]
     },
     {
@@ -296,7 +306,7 @@ const DATA = {
       "Install test dependencies"
      ],
      "lines": [
-      229
+      234
      ]
     },
     {
@@ -306,7 +316,7 @@ const DATA = {
       "Test aws/scripts (plan guard and local helper)"
      ],
      "lines": [
-      232
+      237
      ]
     }
    ]
@@ -326,8 +336,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      239,
-      242
+      244,
+      247
      ]
     },
     {
@@ -337,7 +347,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      249
+      254
      ]
     },
     {
@@ -347,7 +357,7 @@ const DATA = {
       "Ruff (lint and format)"
      ],
      "lines": [
-      252
+      257
      ]
     },
     {
@@ -357,7 +367,7 @@ const DATA = {
       "Pytest (diagram builders --check)"
      ],
      "lines": [
-      257
+      262
      ]
     }
    ]
@@ -466,8 +476,8 @@ const DATA = {
       "Setup Python"
      ],
      "lines": [
-      101,
-      104
+      106,
+      109
      ]
     },
     {
@@ -477,7 +487,7 @@ const DATA = {
       "Install Dependencies"
      ],
      "lines": [
-      111
+      116
      ]
     },
     {
@@ -487,7 +497,7 @@ const DATA = {
       "cfn-lint (root, nested and certificates templates)"
      ],
      "lines": [
-      116
+      121
      ]
     },
     {
@@ -497,7 +507,7 @@ const DATA = {
       "Template rules and packaging check (every TemplateURL is a local file)"
      ],
      "lines": [
-      123
+      128
      ]
     },
     {
@@ -507,7 +517,7 @@ const DATA = {
       "No Route 53 and no IAM or RAM resource"
      ],
      "lines": [
-      134
+      139
      ]
     }
    ]
@@ -526,7 +536,7 @@ const DATA = {
       "Checkout Repository"
      ],
      "lines": [
-      191
+      196
      ]
     },
     {
@@ -536,7 +546,7 @@ const DATA = {
       "actionlint"
      ],
      "lines": [
-      194
+      199
      ]
     },
     {
@@ -546,7 +556,7 @@ const DATA = {
       "shellcheck (versioned shell scripts)"
      ],
      "lines": [
-      200
+      205
      ]
     }
    ]
@@ -1494,7 +1504,7 @@ const DATA = {
    "id": "ci-val",
    "group": "Pull requests (CI)",
    "title": "Module does not validate",
-   "desc": "A Terraform error in aws/terraform/modules/certificates or api-hostname (unknown variable, bad reference).",
+   "desc": "A Terraform error in aws/terraform/components/certificates or api-hostname (unknown variable, bad reference).",
    "result": "Red; the other jobs still finish.",
    "trigger": {
     "type": "pr",

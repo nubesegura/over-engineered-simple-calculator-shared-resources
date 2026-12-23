@@ -84,6 +84,7 @@ remote_state {
 
 # Naming inputs shared by every unit (merged with the unit and common inputs).
 inputs = {
-  context  = local.context
-  env_type = local.env
+  context     = local.context
+  region_code = local.region_code
+  env_type    = local.env
 }
