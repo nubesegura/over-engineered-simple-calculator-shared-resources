@@ -130,11 +130,11 @@ Reader role for the DNS repository (baseline): `ssm:GetParameter`, `GetParameter
 ### Delta 2026-12-23: Terraform on the central blocks (built, not deployed)
 
 Status: built (design approved on 2026-12-23), with the block `acm-certificate` and the two components on
-`nubesegura-terraform-modules` `v0.8.0`; nothing is deployed with Terraform. CloudFormation is the only tool that deploys
+`nubesegura-terraform-modules` `v1.0.0`; nothing is deployed with Terraform. CloudFormation is the only tool that deploys
 this repository. The Terraform version is checked offline with simulated providers; nothing is planned against AWS,
 imported or replaced. Decision record: [ADR 0003](adr/0003-dual-iac-terraform-and-cloudformation.md), amendment of the same date.
 
-**1. Central block `acm-certificate`** (release `v0.8.0`). One call is one public certificate for
+**1. Central block `acm-certificate`** (release `v1.0.0`). One call is one public certificate for
 one host name. Another Region (for example `us-east-1` for CloudFront) is chosen by the caller with
 `providers = { aws = aws.<alias> }` and the matching `region_code`.
 
