@@ -12,7 +12,7 @@ locals {
 }
 
 module "certificate" {
-  source   = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/acm-certificate?ref=v0.8.0"
+  source   = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/acm-certificate?ref=v0.11.0"
   for_each = local.hosts
 
   context           = var.context
