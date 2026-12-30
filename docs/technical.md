@@ -62,7 +62,7 @@ Every workflow, job and scenario as an offline page: [workflows-flow-animation.h
   `scripts/requirements-dev.txt`. A newer run of the same pull request cancels the older one; a run called by a
   deploy is never cancelled.
 - **Custom rules scan** (`custom-rules-scan.yml`; pull requests and pushes to `develop` and `main`): one local
-  job checks out the private `nubesegura-checkov-custom-rules` at a pinned commit (v1.2.1) with the secret `CHECKOV_RULES_READ_TOKEN` and scans `aws/`; only the custom controls of the target environment run (`develop` = dev, `main` = prod). Separate from the deploys; it blocks a merge only as a required status check.
+  job checks out the private `nubesegura-checkov-custom-rules` at its newest version (`main`) with the secret `CHECKOV_RULES_READ_TOKEN` and scans `aws/`; only the custom controls of the target environment run (`develop` = dev, `main` = prod). Separate from the deploys; it blocks a merge only as a required status check.
 - **Certificates DEV / PROD** (by hand): creates or updates the certificates stack with a guarded change set, publishes
   the validation records in the DNS contract and waits until ACM issues the certificates.
 - **Deploy DEV / Deploy PROD:** run CI, then the reusable `deploy.yml`. Triggered by a push to `develop` / `main` that
