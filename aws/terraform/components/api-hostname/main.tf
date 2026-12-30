@@ -21,7 +21,7 @@ locals {
 }
 
 module "alerts" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/sns-topic?ref=v0.8.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/sns-topic?ref=v1.0.0"
 
   context                 = var.context
   region_code             = var.region_code
@@ -33,7 +33,7 @@ module "alerts" {
 }
 
 module "alarms" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/cloudwatch-alarm?ref=v0.8.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/aws/cloudwatch-alarm?ref=v1.0.0"
 
   context           = var.context
   region_code       = var.region_code

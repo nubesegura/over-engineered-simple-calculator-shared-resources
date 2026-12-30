@@ -25,9 +25,9 @@ The pin is recorded in `aws/terraform/block-pins.txt` (release tag and commit).
 
 | Block (`blocks/`) | Tag | Module names (component) | CloudFormation resources it replaces |
 |---|---|---|---|
-| `acm-certificate` | `v0.8.0` | `certificate` (certificates, `for_each` by host) | `AWS::CertificateManager::Certificate` |
-| `sns-topic` | `v0.8.0` | `alerts` (api-hostname) | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy`, `AWS::SNS::Subscription` |
-| `cloudwatch-alarm` | `v0.8.0` | `alarms` (api-hostname) | `AWS::CloudWatch::Alarm` |
+| `acm-certificate` | `v1.0.0` | `certificate` (certificates, `for_each` by host) | `AWS::CertificateManager::Certificate` |
+| `sns-topic` | `v1.0.0` | `alerts` (api-hostname) | `AWS::SNS::Topic`, `AWS::SNS::TopicPolicy`, `AWS::SNS::Subscription` |
+| `cloudwatch-alarm` | `v1.0.0` | `alarms` (api-hostname) | `AWS::CloudWatch::Alarm` |
 
 ## Resource types
 
