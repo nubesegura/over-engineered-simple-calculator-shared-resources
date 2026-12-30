@@ -33,7 +33,7 @@ module "alerts" {
 }
 
 module "alarms" {
-  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/cloudwatch-alarm?ref=v0.8.0"
+  source = "git::https://github.com/nubesegura/nubesegura-terraform-modules.git//blocks/cloudwatch-alarm?ref=v0.11.0"
 
   context           = var.context
   region_code       = var.region_code
